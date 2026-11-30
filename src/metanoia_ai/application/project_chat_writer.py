@@ -10,7 +10,7 @@ import copy
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from string import Template
 from typing import Any
@@ -42,7 +42,10 @@ from metanoia_ai.domain.project_breakdown import (
 from metanoia_ai.domain.project_discussion import (
     MAX_REPLY_CHARS,
     DiscussionNotes,
+    ProjectUpdate,
+    ProjectUpdateField,
     check_notes,
+    checked_project_updates,
 )
 from metanoia_ai.domain.task_breakdown import BadDraftError, ReplyKind
 from metanoia_ai.prompts import load_prompt
@@ -107,6 +110,16 @@ class DiscussAnswer(BaseModel):
     ready_to_plan: bool
 
 
+class ProjectUpdateAnswer(BaseModel):
+    field: ProjectUpdateField
+    value: str
+    evidence: str
+
+
+class PersonalDiscussAnswer(DiscussAnswer):
+    project_updates: list[ProjectUpdateAnswer]
+
+
 def answer_schema(domain_ids: Sequence[UUID]) -> dict[str, Any]:
     """The answer schema with `domain_id` limited to these ids (#5)."""
     schema = copy.deepcopy(ProjectAnswer.model_json_schema())
@@ -133,6 +146,7 @@ class PromptProject:
     deadline: date | None
     existing_milestones: tuple[str, ...] = ()
     existing_tasks: tuple[str, ...] = ()  # newest first, at most the config limit
+    suggest_updates: bool = False
 
 
 @dataclass(frozen=True)
@@ -380,7 +394,9 @@ def check_answer(
     return ProjectReply(answer.kind, context.language, reply, draft)
 
 
-def check_discuss_answer(text: str, language: Language) -> ProjectReply:
+def check_discuss_answer(
+    text: str, language: Language, update_source: str | None = None
+) -> ProjectReply:
     """FR-08b-3: parse a discussion answer. Any problem → BadAnswerError."""
     try:
         answer = DiscussAnswer.model_validate_json(text)
@@ -401,6 +417,21 @@ def check_discuss_answer(text: str, language: Language) -> ProjectReply:
         )
     except BadDraftError as error:
         raise BadAnswerError(str(error)) from error
+    if update_source is not None:
+        try:
+            candidates = PersonalDiscussAnswer.model_validate_json(text).project_updates
+        except ValidationError:
+            candidates = []
+        notes = replace(
+            notes,
+            project_updates=checked_project_updates(
+                (
+                    ProjectUpdate(item.field, item.value, item.evidence)
+                    for item in candidates
+                ),
+                update_source,
+            ),
+        )
     return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes)
 
 
@@ -508,6 +539,8 @@ class ProjectChatWriter:
         prompt = build_discuss_prompt(
             self.discuss_template, project, history, message, today, language
         )
+        if project.suggest_updates:
+            prompt = load_prompt("project_discuss_updates_v1") + "\n\n" + prompt
         return prompt + build_documents_part(
             self.documents_template, documents, language
         )
@@ -527,8 +560,12 @@ class ProjectChatWriter:
         )
         result = await self.caller.call(
             prompt,
-            DiscussAnswer.model_json_schema(),
-            lambda text: check_discuss_answer(text, language),
+            (
+                PersonalDiscussAnswer if project.suggest_updates else DiscussAnswer
+            ).model_json_schema(),
+            lambda text: check_discuss_answer(
+                text, language, message if project.suggest_updates else None
+            ),
             retry_hint,
         )
         return ProjectChatResult(reply=result.value, calls=result.calls)

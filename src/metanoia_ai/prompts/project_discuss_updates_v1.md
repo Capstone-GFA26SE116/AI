@@ -13,3 +13,11 @@ For scope, use one short standalone sentence naming the confirmed change that
 can be appended to the existing description. For deadline, use YYYY-MM-DD.
 Resolve unambiguous calendar dates using the supplied date and project context.
 Omit ambiguous or relative dates. Never copy private contact details into value.
+
+Also add a top-level "correction" field for the project's remembered context.
+When the latest typed message explicitly corrects or confirms a project fact,
+return {"topic": "scope", "quote": "<verbatim excerpt from the latest message>"}.
+The topic must be goal, scope, requirements, deadline, or other. Questions,
+hypothetical examples, quoted third-party claims and earlier messages do not
+count. Return null when nothing is confirmed. The separate project_updates
+action still requires user approval before it changes the project fields.

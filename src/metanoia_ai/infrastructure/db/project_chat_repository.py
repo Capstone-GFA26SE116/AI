@@ -43,6 +43,7 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectDraft,
     ProjectNumbers,
 )
+from metanoia_ai.domain.project_context import CONTEXT_VERSION
 from metanoia_ai.domain.project_discussion import (
     DiscussionNotes,
     ProjectUpdate,
@@ -113,7 +114,13 @@ MESSAGE_COLUMNS = """
     WHERE m."ConversationId" = :conversation_id AND cv."Scope" = 'Project'
       AND p."UserId" = :user_id
 """
-LIST_MESSAGES = text(MESSAGE_COLUMNS + ' ORDER BY m."CreatedAt", m."Id"')
+LIST_MESSAGES = text(
+    MESSAGE_COLUMNS
+    + " AND (m.\"ProposalJson\"->>'version') IS DISTINCT FROM '"
+    + CONTEXT_VERSION
+    + "'"
+    + ' ORDER BY m."CreatedAt", m."Id"'
+)
 LATEST_DRAFT = text(
     MESSAGE_COLUMNS
     # FR-08b-3: checklists share the column, so match the draft version.
@@ -367,6 +374,8 @@ def proposal_from_json(
     if not raw:
         return None, None
     data = json.loads(raw)
+    if data.get("version") == CONTEXT_VERSION:
+        return None, None
     if data.get("version") == DISCUSS_VERSION:
         return None, notes_from_json(data)
     return draft_from_json(raw), None

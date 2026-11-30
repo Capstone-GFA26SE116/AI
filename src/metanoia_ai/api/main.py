@@ -23,6 +23,7 @@ from metanoia_ai.api.routes import (
     memory,
     profile,
     project_chat,
+    project_context,
     project_import,
     schedule,
 )
@@ -54,6 +55,7 @@ app.include_router(schedule.router)
 app.include_router(memory.router)
 app.include_router(chat.router)
 app.include_router(project_chat.router)
+app.include_router(project_context.router)
 app.include_router(chat_history.router)
 app.include_router(project_import.router)
 app.include_router(excel_plan.router)

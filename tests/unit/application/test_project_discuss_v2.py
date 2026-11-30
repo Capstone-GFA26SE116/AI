@@ -18,7 +18,7 @@ from tests.unit.application.test_project_discuss_writer import answer, fill
 
 
 def test_the_chat_uses_the_companion_prompt():
-    assert DISCUSS_PROMPT_VERSION == "project_discuss_v3"
+    assert DISCUSS_PROMPT_VERSION == "project_discuss_v4"
     assert "Compare against existing_tasks" in fill()
     assert "the user must approve them" in fill()
 
@@ -69,7 +69,7 @@ def test_a_reply_over_the_limit_is_refused():
 
 def test_new_samples_say_what_to_expect():
     samples = json.loads(load_samples("project_discuss"))
-    assert len(samples) == 16
+    assert len(samples) == 18
     expects = [s["expect"] for s in samples if "expect" in s]
     assert len(expects) == 6
     assert set(expects) == {"helps", "no_plan", "refuses"}

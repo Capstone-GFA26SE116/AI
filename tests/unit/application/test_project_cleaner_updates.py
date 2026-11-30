@@ -52,8 +52,8 @@ def test_each_reason_gets_its_own_line_in_english():
 # --- T2: the prompt asks for new work only ---
 
 
-def test_prompt_v5_asks_updates_for_new_work_only():
-    assert PROMPT_VERSION == "project_breakdown_v5"
+def test_prompt_asks_updates_for_new_work_only():
+    assert PROMPT_VERSION == "project_breakdown_v6"
     text = fill()
     assert "ONLY the new work" in text
     assert "EXACTLY that" in text

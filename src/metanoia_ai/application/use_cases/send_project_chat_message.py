@@ -41,6 +41,7 @@ from metanoia_ai.application.ports.project_chat_repository import (
     ProjectDocument,
     SavedProjectDraft,
 )
+from metanoia_ai.application.ports.project_context import ProjectContextStore
 from metanoia_ai.application.ports.quota_repository import (
     QuotaRepository,
     Subscription,
@@ -83,6 +84,7 @@ from metanoia_ai.domain.project_breakdown import (
     reply_language,
     restore_client_in_notes,
 )
+from metanoia_ai.domain.project_context import ConfirmedFact
 from metanoia_ai.domain.project_discussion import (
     ChatMode,
     DiscussionNotes,
@@ -198,6 +200,7 @@ class _Prepared:
     library: list[ProjectDocument] = field(default_factory=list)  # asked for, checked
     agreed: DiscussionNotes | None = None  # FR-08b-6: newest checklist of the chat
     earlier: list[ChatAttachment] = field(default_factory=list)  # of this chat
+    confirmed: tuple[ConfirmedFact, ...] = ()
 
 
 class SendProjectChatMessage:
@@ -216,6 +219,7 @@ class SendProjectChatMessage:
         now: Callable[[], datetime],
         document_source: DocumentSource | None = None,
         document_limits: DocumentLimits = DEFAULT_DOCUMENT_LIMITS,
+        context_store: ProjectContextStore | None = None,
     ) -> None:
         self.repo = repo
         self.quota_repo = quota_repo  # shares the repo's session
@@ -230,6 +234,7 @@ class SendProjectChatMessage:
         self.quota = ChatQuota(quota_repo, now=now)
         self.documents = document_source
         self.limits = document_limits
+        self.context_store = context_store
 
     async def execute(
         self,
@@ -265,7 +270,9 @@ class SendProjectChatMessage:
 
         # 4. One LLM call (plus a retry), outside any transaction.
         client = project.client_name
-        prompt_project = self._prompt_project(project, prepared.work)
+        prompt_project = self._prompt_project(
+            project, prepared.work, prepared.confirmed
+        )
         domains = self._prompt_domains(prepared.domains, prepared.k_bias)
         masked_text = mask_contact(text, client)
         agreed = mask_notes(prepared.agreed, client)  # FR-08b-6 (AC4)
@@ -371,6 +378,9 @@ class SendProjectChatMessage:
             library=library,
             earlier=await self.repo.list_attachments(user_id, conversation_id),
             agreed=latest_notes(m.notes for m in messages),
+            confirmed=await self.context_store.facts(user_id, project.project_id)
+            if self.context_store
+            else (),
         )
 
     async def _library_documents(
@@ -494,7 +504,10 @@ class SendProjectChatMessage:
         return replace(reply, text="\n\n".join([reply.text, *warnings]))
 
     def _prompt_project(
-        self, project: ChatProject, work: ExistingWork
+        self,
+        project: ChatProject,
+        work: ExistingWork,
+        confirmed: tuple[ConfirmedFact, ...] = (),
     ) -> PromptProject:
         """What the LLM may see (#3, #19): masked texts, no client name or contacts."""
         client = project.client_name
@@ -510,6 +523,10 @@ class SendProjectChatMessage:
             ),
             existing_tasks=tuple(
                 mask_contact(t, client) for t in work.task_titles[:limit]
+            ),
+            confirmed=tuple(
+                ConfirmedFact(f.topic, mask_contact(f.statement, client))
+                for f in confirmed
             ),
         )
 
@@ -628,6 +645,10 @@ class SendProjectChatMessage:
                 saved_draft,
                 reply.notes,
             )
+            if self.context_store is not None and reply.correction is not None:
+                await self.context_store.record(
+                    user_id, conversation_id, reply.correction
+                )
             if not await self.quota_repo.try_charge(prepared.subscription):
                 raise _LostLastCallError
             await self.quota.log(prepared.subscription, calls, charged=True)

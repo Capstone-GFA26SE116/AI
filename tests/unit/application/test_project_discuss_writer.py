@@ -203,3 +203,29 @@ def test_discuss_prompt_explains_evidence_and_corrects_unsupported_history():
     assert "explicitly correct it" in text
     assert "table of\n  contents" in text
     assert "Bạn lấy thông tin ở đâu?" in text
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "evidence", "message"),
+    [
+        ("scope", "Bỏ đăng nhập", "Có thể bỏ đăng nhập", "Có thể bỏ đăng nhập?"),
+        (
+            "scope",
+            "Bỏ đăng nhập",
+            "Chỉ lần này bỏ đăng nhập.",
+            "Chỉ lần này bỏ đăng nhập.",
+        ),
+        ("deadline", "2026-02-30", "Hạn mới là 30/2.", "Hạn mới là 30/2."),
+        ("scope", "Bỏ đăng nhập", "Trong brief", "Đọc file giúp mình."),
+    ],
+)
+def test_discuss_drops_updates_without_confirmed_evidence(
+    field, value, evidence, message
+):
+    payload = json.loads(answer())
+    payload["project_updates"] = [
+        {"field": field, "value": value, "evidence": evidence}
+    ]
+    reply = check_discuss_answer(json.dumps(payload), Language.VI, message)
+    assert reply.notes is not None
+    assert not reply.notes.project_updates

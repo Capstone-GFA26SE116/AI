@@ -44,7 +44,11 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectNumbers,
 )
 from metanoia_ai.domain.project_context import CONTEXT_VERSION
-from metanoia_ai.domain.project_discussion import DiscussionNotes
+from metanoia_ai.domain.project_discussion import (
+    DiscussionNotes,
+    ProjectUpdate,
+    ProjectUpdateField,
+)
 from metanoia_ai.infrastructure.db.chat_repository import (
     ADD_SUBTASK,
     ROLE_FROM_DB,
@@ -330,6 +334,14 @@ def notes_to_json(notes: DiscussionNotes) -> str:
     """FR-08b-3: a checklist in ChatMessage.ProposalJson."""
     data = {
         "version": DISCUSS_VERSION,
+        "project_updates": [
+            {
+                "field": update.field.value,
+                "value": update.value,
+                "evidence": update.evidence,
+            }
+            for update in notes.project_updates
+        ],
         "clear": list(notes.clear),
         "missing": list(notes.missing),
         "questions": list(notes.questions),
@@ -346,6 +358,12 @@ def notes_from_json(data: dict[str, Any]) -> DiscussionNotes:
         risks=tuple(data["risks"]),
         ready_to_plan=bool(data["ready_to_plan"]),
         questions=tuple(data.get("questions", [])),
+        project_updates=tuple(
+            ProjectUpdate(
+                ProjectUpdateField(update["field"]), update["value"], update["evidence"]
+            )
+            for update in data.get("project_updates", [])
+        ),
     )
 
 

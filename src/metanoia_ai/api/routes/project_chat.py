@@ -94,7 +94,7 @@ from metanoia_ai.domain.project_breakdown import (
     SubtaskInput,
     TaskInput,
 )
-from metanoia_ai.domain.project_discussion import ChatMode
+from metanoia_ai.domain.project_discussion import ChatMode, ProjectUpdateField
 from metanoia_ai.domain.task_breakdown import BadDraftError
 
 router = APIRouter(prefix="/chat", tags=["project chat"])
@@ -118,6 +118,12 @@ class MessageKind(StrEnum):
     DISCUSS = "discuss"  # a discussion answer with a checklist
 
 
+class ProjectUpdateResponse(BaseModel):
+    field: ProjectUpdateField
+    value: str
+    evidence: str
+
+
 class NotesResponse(BaseModel):
     """FR-08b-3: the checklist of a discussion answer."""
 
@@ -126,6 +132,7 @@ class NotesResponse(BaseModel):
     questions: list[str]  # worth asking, does not block the plan
     risks: list[str]
     ready_to_plan: bool
+    project_updates: list[ProjectUpdateResponse] = []
 
 
 class SendRequest(BaseModel):
@@ -370,6 +377,12 @@ def to_message(
             questions=list(message.notes.questions),
             risks=list(message.notes.risks),
             ready_to_plan=message.notes.ready_to_plan,
+            project_updates=[
+                ProjectUpdateResponse(
+                    field=item.field, value=item.value, evidence=item.evidence
+                )
+                for item in message.notes.project_updates
+            ],
         )
     return MessageResponse(
         id=message.message_id,

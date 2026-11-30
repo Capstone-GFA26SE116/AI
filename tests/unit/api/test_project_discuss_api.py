@@ -1,5 +1,7 @@
 """FR-08b-3: "mode" in the project chat endpoints (plans/FR-08b-3.md T7)."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -51,6 +53,7 @@ def test_discuss_turn_has_kind_discuss_and_notes(client, world):
         "questions": ["Mấy vòng góp ý?"],
         "risks": ["Chưa có nội dung bảng giá"],
         "ready_to_plan": False,
+        "project_updates": [],
     }
 
 
@@ -98,3 +101,22 @@ def test_files_endpoint_takes_the_mode_form_field(client, world):
 
     assert response.status_code == 200
     assert response.json()["ai_message"]["kind"] == "discuss"
+
+
+def test_confirmed_updates_are_visible_on_send_and_reopen(client, world):
+    evidence = "Khách đã chốt bàn giao ngày 30/12/2026."
+    update = {"field": "deadline", "value": "2026-12-30", "evidence": evidence}
+    answer = json.loads(DISCUSS)
+    answer["project_updates"] = [
+        update,
+        {
+            "field": "scope",
+            "value": "Bỏ đăng nhập",
+            "evidence": "Chi tiết trong tài liệu",
+        },
+    ]
+    world.llm.answers.append(json.dumps(answer))
+    turn = post(client, world, {"message": evidence, "mode": "discuss"})
+    assert turn.json()["ai_message"]["notes"]["project_updates"] == [update]
+    history = client.get(f"/chat/conversations/{world.chat_id}", headers=HEADERS)
+    assert history.json()["messages"][-1]["notes"]["project_updates"] == [update]

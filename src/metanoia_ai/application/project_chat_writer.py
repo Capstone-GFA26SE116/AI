@@ -10,7 +10,7 @@ import copy
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from string import Template
 from typing import Any
@@ -43,7 +43,10 @@ from metanoia_ai.domain.project_context import ConfirmedFact, ContextTopic
 from metanoia_ai.domain.project_discussion import (
     MAX_REPLY_CHARS,
     DiscussionNotes,
+    ProjectUpdate,
+    ProjectUpdateField,
     check_notes,
+    checked_project_updates,
 )
 from metanoia_ai.domain.task_breakdown import BadDraftError, ReplyKind
 from metanoia_ai.prompts import load_prompt
@@ -111,6 +114,16 @@ class DiscussAnswer(BaseModel):
     questions: list[str]
     risks: list[str]
     ready_to_plan: bool
+
+
+class ProjectUpdateAnswer(BaseModel):
+    field: ProjectUpdateField
+    value: str
+    evidence: str
+
+
+class PersonalDiscussAnswer(DiscussAnswer):
+    project_updates: list[ProjectUpdateAnswer]
     correction: CorrectionAnswer | None = None
 
 
@@ -140,6 +153,7 @@ class PromptProject:
     deadline: date | None
     existing_milestones: tuple[str, ...] = ()
     existing_tasks: tuple[str, ...] = ()  # newest first, at most the config limit
+    suggest_updates: bool = False
     confirmed: tuple[ConfirmedFact, ...] = ()
 
 
@@ -394,7 +408,7 @@ def check_answer(
 
 
 def check_discuss_answer(
-    text: str, language: Language, latest: str = ""
+    text: str, language: Language, update_source: str | None = None
 ) -> ProjectReply:
     """FR-08b-3: parse a discussion answer. Any problem → BadAnswerError."""
     try:
@@ -417,10 +431,26 @@ def check_discuss_answer(
     except BadDraftError as error:
         raise BadAnswerError(str(error)) from error
     correction = None
-    if answer.correction is not None:
-        quote = answer.correction.quote.strip()
-        if 1 <= len(quote) <= 400 and quote in latest:
-            correction = ConfirmedFact(answer.correction.topic, quote)
+    if update_source is not None:
+        try:
+            personal = PersonalDiscussAnswer.model_validate_json(text)
+        except ValidationError:
+            personal = None
+        if personal is not None:
+            notes = replace(
+                notes,
+                project_updates=checked_project_updates(
+                    (
+                        ProjectUpdate(item.field, item.value, item.evidence)
+                        for item in personal.project_updates
+                    ),
+                    update_source,
+                ),
+            )
+            if personal.correction is not None:
+                quote = personal.correction.quote.strip()
+                if 1 <= len(quote) <= 400 and quote in update_source:
+                    correction = ConfirmedFact(personal.correction.topic, quote)
     return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes, correction)
 
 
@@ -528,6 +558,8 @@ class ProjectChatWriter:
         prompt = build_discuss_prompt(
             self.discuss_template, project, history, message, today, language
         )
+        if project.suggest_updates:
+            prompt = load_prompt("project_discuss_updates_v1") + "\n\n" + prompt
         return prompt + build_documents_part(
             self.documents_template, documents, language
         )
@@ -547,8 +579,12 @@ class ProjectChatWriter:
         )
         result = await self.caller.call(
             prompt,
-            DiscussAnswer.model_json_schema(),
-            lambda text: check_discuss_answer(text, language, message),
+            (
+                PersonalDiscussAnswer if project.suggest_updates else DiscussAnswer
+            ).model_json_schema(),
+            lambda text: check_discuss_answer(
+                text, language, message if project.suggest_updates else None
+            ),
             retry_hint,
         )
         return ProjectChatResult(reply=result.value, calls=result.calls)

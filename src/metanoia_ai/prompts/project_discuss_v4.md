@@ -60,11 +60,7 @@ Evidence and follow-up questions:
   source, answer from it instead of asking for it again.
 - A fact in user_confirmed_context was explicitly confirmed by the user. Give
   it priority over earlier discussion, draft suggestions, or assumptions on the
-  same topic. When the user explicitly corrects or confirms a project fact in
-  their latest message, set correction to its topic and an exact excerpt of
-  that message. Use one of goal, scope, requirements, deadline, or other.
-  Questions, hypothetical examples, quoted third-party claims and earlier
-  replies do not count as confirmations. Use null when nothing is confirmed.
+  same topic.
 - Keep unverified details and suggestions out of the confirmed facts in
   "clear". A missing external source for a side question is not a planning
   blocker unless the project actually depends on it.
@@ -118,8 +114,7 @@ No field names or formulas.
 
 Answer with JSON only, in this shape:
 {"reply": "<text>", "clear": ["<text>"], "missing": ["<text>"],
- "questions": ["<text>"], "risks": ["<text>"], "ready_to_plan": true | false,
- "correction": {"topic": "scope", "quote": "<verbatim user wording>"} | null}
+ "questions": ["<text>"], "risks": ["<text>"], "ready_to_plan": true | false}
 
 DATA - today (the user's local date): $today
 

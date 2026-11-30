@@ -177,6 +177,7 @@ def mask_notes(
         missing=masked(notes.missing),
         questions=masked(notes.questions),
         risks=masked(notes.risks),
+        project_updates=(),
     )
 
 
@@ -288,7 +289,12 @@ class SendProjectChatMessage:
         )
         if mode is ChatMode.DISCUSS:
             result = await self.writer.discuss(
-                prompt_project, history, masked_text, today, language, documents
+                replace(prompt_project, suggest_updates=True),
+                history,
+                masked_text,
+                today,
+                language,
+                documents,
             )
         else:
             context = DraftContext(

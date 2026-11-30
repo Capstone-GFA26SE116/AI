@@ -24,7 +24,11 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectDraft,
     ProjectNumbers,
 )
-from metanoia_ai.domain.project_discussion import DiscussionNotes
+from metanoia_ai.domain.project_discussion import (
+    DiscussionNotes,
+    ProjectUpdate,
+    ProjectUpdateField,
+)
 from metanoia_ai.infrastructure.db import project_chat_repository as sql
 from metanoia_ai.infrastructure.db.project_chat_repository import (
     SOURCE_TO_DB,
@@ -294,6 +298,7 @@ def test_notes_round_trip_and_have_their_own_version():
 def test_notes_without_questions_still_read():
     data = json.loads(notes_to_json(NOTES))
     del data["questions"]
+    del data["project_updates"]
     assert proposal_from_json(json.dumps(data)) == (None, NOTES)
 
 
@@ -381,3 +386,11 @@ def test_applied_comes_from_the_flag_or_the_draft_time():
     assert to_message(row(draft_to_json(SAVED), True)).is_applied  # older rows
     assert not to_message(row(draft_to_json(SAVED), False)).is_applied
     assert to_message(row(applied_json, False)).draft == SAVED  # still reads
+
+
+def test_proposal_json_preserves_confirmed_scope_update():
+    update = ProjectUpdate(
+        ProjectUpdateField.SCOPE, "Bỏ đăng nhập.", "Khách đã chốt bỏ đăng nhập."
+    )
+    notes = DiscussionNotes((), (), (), True, project_updates=(update,))
+    assert proposal_from_json(notes_to_json(notes)) == (None, notes)

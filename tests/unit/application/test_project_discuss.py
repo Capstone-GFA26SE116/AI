@@ -5,7 +5,7 @@ import json
 import pytest
 
 from metanoia_ai.application.ports.project_chat_repository import ChatRole
-from metanoia_ai.application.project_chat_writer import DiscussAnswer
+from metanoia_ai.application.project_chat_writer import PersonalDiscussAnswer
 from metanoia_ai.application.use_cases.send_task_chat_message import (
     AIUnavailableError,
 )
@@ -62,7 +62,7 @@ def test_discussion_uses_its_own_prompt_and_schema():
     discuss(world, llm)
 
     assert "Do NOT make the plan here" in llm.prompts[0]
-    assert llm.schemas[0] == DiscussAnswer.model_json_schema()
+    assert llm.schemas[0] == PersonalDiscussAnswer.model_json_schema()
 
 
 def test_discussion_is_charged_and_logged_like_a_plan_message():
@@ -144,6 +144,7 @@ def test_user_correction_reaches_planner_in_a_new_conversation():
     store = ContextStore()
     correction = "Lớp mình chỉ thi chương 1–4."
     answer = json.loads(DISCUSS)
+    answer["project_updates"] = []
     answer["correction"] = {"topic": "scope", "quote": correction}
     llm = FakeLLMClient(json.dumps(answer), draft_answer())
     use_case = world.use_case(llm)

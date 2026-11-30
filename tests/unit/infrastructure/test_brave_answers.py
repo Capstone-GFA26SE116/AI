@@ -14,7 +14,7 @@ from metanoia_ai.infrastructure.llm.brave_answers import URL, BraveAnswers, pars
 def test_stream_with_provider_citations_and_usage():
     def handler(request):
         assert str(request.url) == URL
-        assert request.headers["Authorization"] == "Bearer fake-token"
+        assert request.headers["X-Subscription-Token"] == "fake-token"
         body = json.loads(request.content)
         assert body["stream"] is True
         assert body["enable_citations"] is True
@@ -47,10 +47,15 @@ def test_invalid_urls_do_not_count_as_sources():
     assert result.sources == ()
 
 
-def test_provider_failure_uses_a_generic_error():
+def test_provider_failure_logs_status_and_uses_a_generic_error(caplog):
     search = BraveAnswers(
         SecretStr("fake-token"),
-        httpx.MockTransport(lambda _: httpx.Response(503)),
+        httpx.MockTransport(
+            lambda _: httpx.Response(403, text="private provider detail")
+        ),
     )
     with pytest.raises(LLMError, match="Web research unavailable"):
         asyncio.run(search.research("VNR202"))
+    assert "Brave Answers returned HTTP 403" in caplog.text
+    assert "private provider detail" not in caplog.text
+    assert "fake-token" not in caplog.text

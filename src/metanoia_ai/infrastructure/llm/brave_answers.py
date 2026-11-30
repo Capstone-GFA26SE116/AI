@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import re
 import time
 from decimal import Decimal, InvalidOperation
@@ -17,6 +18,7 @@ from metanoia_ai.domain.project_context import ProjectWebAnswer, WebCitation
 URL = "https://api.search.brave.com/res/v1/chat/completions"
 MODEL = "brave"
 TAG = re.compile(r"<(citation|usage)>(.*?)</\1>", re.DOTALL)
+logger = logging.getLogger(__name__)
 
 
 class BraveAnswers:
@@ -53,7 +55,7 @@ class BraveAnswers:
             ],
         }
         headers = {
-            "Authorization": f"Bearer {self.api_key.get_secret_value()}",
+            "X-Subscription-Token": self.api_key.get_secret_value().strip(),
             "Accept": "text/event-stream",
         }
         try:
@@ -81,6 +83,9 @@ class BraveAnswers:
                             raise ValueError("research response exceeds limit")
                         parts.append(part)
             answer, usage = parse_answer("".join(parts))
+        except httpx.HTTPStatusError as error:
+            logger.warning("Brave Answers returned HTTP %d", error.response.status_code)
+            raise LLMError("Web research unavailable", model=MODEL) from error
         except (
             httpx.HTTPError,
             TimeoutError,
@@ -88,6 +93,7 @@ class BraveAnswers:
             TypeError,
             AttributeError,
         ) as error:
+            logger.warning("Brave Answers request failed (%s)", type(error).__name__)
             raise LLMError("Web research unavailable", model=MODEL) from error
         call = LLMCall(
             MODEL,

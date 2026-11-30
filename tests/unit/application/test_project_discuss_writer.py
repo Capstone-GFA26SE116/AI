@@ -191,3 +191,29 @@ def test_samples_are_valid_and_fill_the_prompt():
         ]
         text = fill(history, sample["message"], Language(sample["language"]))
         assert "$" not in text, sample["name"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "evidence", "message"),
+    [
+        ("scope", "Bỏ đăng nhập", "Có thể bỏ đăng nhập", "Có thể bỏ đăng nhập?"),
+        (
+            "scope",
+            "Bỏ đăng nhập",
+            "Chỉ lần này bỏ đăng nhập.",
+            "Chỉ lần này bỏ đăng nhập.",
+        ),
+        ("deadline", "2026-02-30", "Hạn mới là 30/2.", "Hạn mới là 30/2."),
+        ("scope", "Bỏ đăng nhập", "Trong brief", "Đọc file giúp mình."),
+    ],
+)
+def test_discuss_drops_updates_without_confirmed_evidence(
+    field, value, evidence, message
+):
+    payload = json.loads(answer())
+    payload["project_updates"] = [
+        {"field": field, "value": value, "evidence": evidence}
+    ]
+    reply = check_discuss_answer(json.dumps(payload), Language.VI, message)
+    assert reply.notes is not None
+    assert not reply.notes.project_updates

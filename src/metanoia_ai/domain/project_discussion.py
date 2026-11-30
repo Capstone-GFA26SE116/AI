@@ -4,8 +4,10 @@ The AI answers a discussion message with a reply and a short checklist: what is
 clear, what is still missing, and the risks it sees. No milestones, no tasks.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date
 from enum import StrEnum
 
 from metanoia_ai.domain.forbidden_terms import has_internal_name
@@ -24,6 +26,56 @@ class ChatMode(StrEnum):
     PLAN = "plan"  # FR-08b-1: a question or a draft (the default)
 
 
+class ProjectUpdateField(StrEnum):
+    SCOPE = "scope"
+    DEADLINE = "deadline"
+
+
+@dataclass(frozen=True)
+class ProjectUpdate:
+    field: ProjectUpdateField
+    value: str
+    evidence: str
+
+
+def checked_project_updates(
+    candidates: Iterable[ProjectUpdate], message: str
+) -> tuple[ProjectUpdate, ...]:
+    """Keep grounded updates without failing the discussion reply."""
+    normalized_message = " ".join(message.split())
+    updates: dict[ProjectUpdateField, ProjectUpdate] = {}
+    for candidate in candidates:
+        evidence = " ".join(candidate.evidence.split())
+        value = " ".join(candidate.value.split())
+        if (
+            not evidence
+            or len(evidence) > 400
+            or evidence not in normalized_message
+            or "?" in evidence
+            or normalized_message.endswith("?")
+            or re.search(
+                r"\b(chỉ lần này|chỉ bản nháp này|cho bản nháp|for this draft|just this once)\b",
+                evidence,
+                re.IGNORECASE,
+            )
+            or not value
+            or len(value) > 300
+            or has_internal_name(value)
+            or re.search(r"\[(client|email|phone)\]", value)
+        ):
+            continue
+        if candidate.field is ProjectUpdateField.DEADLINE:
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    continue
+            except ValueError:
+                continue
+        updates.setdefault(
+            candidate.field, ProjectUpdate(candidate.field, value, evidence)
+        )
+    return tuple(updates.values())
+
+
 @dataclass(frozen=True)
 class DiscussionNotes:
     """The checklist of one discussion answer."""
@@ -33,6 +85,7 @@ class DiscussionNotes:
     risks: tuple[str, ...]  # what could go wrong
     ready_to_plan: bool  # the AI's hint; the user may plan anyway
     questions: tuple[str, ...] = ()  # worth asking, but the plan can be made without
+    project_updates: tuple[ProjectUpdate, ...] = ()
 
 
 def clean_lines(lines: Iterable[object], name: str) -> tuple[str, ...]:

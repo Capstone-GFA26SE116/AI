@@ -5,15 +5,16 @@ from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from metanoia_ai.api.auth import get_current_user_id
-from metanoia_ai.api.deps import get_session
-from metanoia_ai.application.llm_chat import ChatQuota
+from metanoia_ai.api.deps import get_project_chat_llm_client, get_session
+from metanoia_ai.application.llm_chat import ChatQuota, CheckedLLMCaller
 from metanoia_ai.application.ports.llm_client import LLMError
 from metanoia_ai.application.ports.project_chat_repository import ConversationStatus
+from metanoia_ai.application.project_research import summarize_research
 from metanoia_ai.application.reason_writer import LLMCall
 from metanoia_ai.application.use_cases.propose_schedule import (
     NoSubscriptionError,
@@ -40,7 +41,7 @@ from metanoia_ai.infrastructure.db.project_context_repository import (
     SqlProjectContextStore,
 )
 from metanoia_ai.infrastructure.db.quota_repository import SqlQuotaRepository
-from metanoia_ai.infrastructure.llm.brave_answers import BraveAnswers
+from metanoia_ai.infrastructure.llm.brave_search import BraveSearch
 
 router = APIRouter(prefix="/chat/projects/{project_id}", tags=["project context"])
 UserId = Annotated[UUID, Depends(get_current_user_id)]
@@ -113,6 +114,7 @@ async def confirm_context(
 async def research_project(
     project_id: UUID,
     body: ResearchRequest,
+    request: Request,
     user_id: UserId,
     session: Session,
     settings: Annotated[Settings, Depends(get_settings)],
@@ -120,17 +122,16 @@ async def research_project(
     repo = SqlProjectChatRepository(session)
     quota_repo = SqlQuotaRepository(session)
     quota = ChatQuota(quota_repo, now=lambda: datetime.now(UTC))
+    search_key = settings.brave_search_api_key or settings.brave_answers_api_key
     try:
         async with repo.transaction():
             project = await open_project(repo, user_id, project_id)
-            if not settings.brave_answers_api_key:
+            if not search_key or not search_key.get_secret_value().strip():
                 raise HTTPException(503, detail={"code": "project_research_disabled"})
             subscription = await quota.check_paid(user_id, "chat")
         keywords = mask_contact(body.keywords, project.client_name)
         try:
-            answer, call = await BraveAnswers(settings.brave_answers_api_key).research(
-                keywords
-            )
+            results = await BraveSearch(search_key).search(keywords)
         except LLMError as error:
             async with repo.transaction():
                 await quota.log(
@@ -141,12 +142,29 @@ async def research_project(
             raise HTTPException(
                 502, detail={"code": "project_research_failed"}
             ) from error
+        if not results:
+            return ProjectWebAnswer("", ())
+
+        prices = settings.llm_config()
+        caller = CheckedLLMCaller(
+            get_project_chat_llm_client(request, settings),
+            max_retries=0,
+            input_price_per_1m=prices.input_price_per_1m,
+            output_price_per_1m=prices.output_price_per_1m,
+        )
+        summary = await summarize_research(
+            keywords, [(item.url, item.title, item.snippet) for item in results], caller
+        )
         async with repo.transaction():
-            charged = call.succeeded and await quota_repo.try_charge(subscription)
-            await quota.log(subscription, [call], charged=charged)
-        if call.succeeded and not charged:
+            charged = summary.value is not None and await quota_repo.try_charge(
+                subscription
+            )
+            await quota.log(subscription, summary.calls, charged=charged)
+        if summary.value is None:
+            raise HTTPException(502, detail={"code": "project_research_failed"})
+        if not charged:
             raise QuotaExceededError("AI quota exceeded")
-        return answer
+        return summary.value
     except ProjectNotFoundError as error:
         raise HTTPException(404, "Project not found") from error
     except ProjectClosedError as error:

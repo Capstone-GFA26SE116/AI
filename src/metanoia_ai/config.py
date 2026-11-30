@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     # LLM. Optional at startup: only features that call the LLM need them,
     # and they get them through llm_config(), which fails if one is missing.
     llm_model: str | None = None
+    brave_answers_api_key: SecretStr | None = None
     llm_max_retries: int = Field(default=2, ge=0)
     gemini_api_key: SecretStr | None = None
     llm_input_price_per_1m: float | None = Field(default=None, ge=0)

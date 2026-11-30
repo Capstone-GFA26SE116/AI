@@ -138,6 +138,9 @@ from metanoia_ai.infrastructure.db.productive_hours_repository import (
 from metanoia_ai.infrastructure.db.project_chat_repository import (
     SqlProjectChatRepository,
 )
+from metanoia_ai.infrastructure.db.project_context_repository import (
+    SqlProjectContextStore,
+)
 from metanoia_ai.infrastructure.db.project_import_repository import (
     SqlProjectImportRepository,
 )
@@ -691,6 +694,7 @@ def get_send_project_chat_message(
             max_bytes=settings.chat_document_max_file_bytes,
         ),
         document_limits=document_limits(settings),
+        context_store=SqlProjectContextStore(session),
     )
 
 

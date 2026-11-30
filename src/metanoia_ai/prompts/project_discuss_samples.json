@@ -158,5 +158,23 @@
     "project": {"name": "Website tiệm bánh", "description": "Website bán bánh online", "deadline": "2026-12-15", "existing_milestones": [], "existing_tasks": []},
     "history": [{"role": "user", "text": "Mình nhận làm website bán bánh online cho [client]: trang chủ, danh sách bánh, giỏ hàng, thanh toán khi nhận hàng. Khách tự gửi ảnh."}, {"role": "assistant", "text": "Mình đã nắm 4 phần chính và cách thanh toán. Khi thấy đủ thì bấm Lên kế hoạch nhé.", "notes": {"clear": ["4 trang: trang chủ, danh sách bánh, giỏ hàng, thanh toán", "Thanh toán khi nhận hàng", "Hạn 15/12"], "missing": [], "risks": ["Ảnh khách gửi trễ"], "ready_to_plan": true}}],
     "message": "Kể mình nghe một truyện cười về con mèo đi."
+  },
+  {
+    "name": "source follow-up corrects unsupported chapter count",
+    "language": "vi",
+    "today": "2026-11-30",
+    "ready": false,
+    "project": {"name": "VNR202", "description": null, "deadline": null, "existing_milestones": [], "existing_tasks": []},
+    "history": [{"role": "assistant", "text": "Môn VNR202 có tổng cộng 6 chương."}],
+    "message": "Bạn lấy thông tin đó ở đâu? Liệt kê tên từng chương cho mình."
+  },
+  {
+    "name": "source provided lets the assistant answer directly",
+    "language": "vi",
+    "today": "2026-11-30",
+    "ready": false,
+    "project": {"name": "Ôn tập", "description": null, "deadline": null, "existing_milestones": [], "existing_tasks": []},
+    "history": [],
+    "message": "Đây là mục lục lớp mình: Chương 1 Tổng quan; Chương 2 Phương pháp; Chương 3 Ứng dụng. Liệt kê tên từng chương và cho biết bạn lấy ở đâu."
   }
 ]

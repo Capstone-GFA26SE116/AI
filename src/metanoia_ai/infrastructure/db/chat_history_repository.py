@@ -12,6 +12,7 @@ from metanoia_ai.application.ports.chat_history_repository import (
     ChatScope,
     ChatSummary,
 )
+from metanoia_ai.domain.project_context import CONTEXT_VERSION
 from metanoia_ai.infrastructure.db.chat_repository import ROLE_FROM_DB
 from metanoia_ai.infrastructure.db.project_chat_repository import STATUS_FROM_DB
 
@@ -38,6 +39,7 @@ _CHATS = """
     JOIN LATERAL (
         SELECT m."Sender", m."Content", m."CreatedAt" FROM "ChatMessage" m
         WHERE m."ConversationId" = c."Id"
+          AND (m."ProposalJson" ->> 'version') IS DISTINCT FROM '{context_version}'
         ORDER BY m."CreatedAt" DESC, m."Id" DESC LIMIT 1
     ) last ON true
     JOIN LATERAL (
@@ -45,6 +47,7 @@ _CHATS = """
                coalesce(bool_or(m."IsApplied"
                    OR m."ProposalJson" ->> 'applied_at' IS NOT NULL), false) AS "Applied"
         FROM "ChatMessage" m WHERE m."ConversationId" = c."Id"
+          AND (m."ProposalJson" ->> 'version') IS DISTINCT FROM '{context_version}'
     ) stats ON true
     {match_join}
     ORDER BY last."CreatedAt" DESC, c."Id" DESC
@@ -54,6 +57,7 @@ _CHATS = """
 LIST_CHATS = text(
     _CHATS.format(
         match_columns='NULL AS "MatchId", NULL AS "MatchContent", NULL AS "MatchAt"',
+        context_version=CONTEXT_VERSION,
         match_join="",
     )
 )
@@ -65,10 +69,13 @@ SEARCH_CHATS = text(
             'hit."Id" AS "MatchId", hit."Content" AS "MatchContent", '
             'hit."CreatedAt" AS "MatchAt"'
         ),
-        match_join="""
+        context_version=CONTEXT_VERSION,
+        match_join=f"""
     LEFT JOIN LATERAL (
         SELECT m."Id", m."Content", m."CreatedAt" FROM "ChatMessage" m
-        WHERE m."ConversationId" = c."Id" AND m."Content" ILIKE :pattern
+        WHERE m."ConversationId" = c."Id"
+          AND (m."ProposalJson" ->> 'version') IS DISTINCT FROM '{CONTEXT_VERSION}'
+          AND m."Content" ILIKE :pattern
         ORDER BY m."CreatedAt" DESC, m."Id" DESC LIMIT 1
     ) hit ON true
     WHERE hit."Id" IS NOT NULL OR c."ProjectName" ILIKE :pattern

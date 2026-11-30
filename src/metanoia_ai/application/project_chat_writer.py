@@ -39,6 +39,7 @@ from metanoia_ai.domain.project_breakdown import (
     drop_duplicates,
     resolve_deadlines,
 )
+from metanoia_ai.domain.project_context import ConfirmedFact, ContextTopic
 from metanoia_ai.domain.project_discussion import (
     MAX_REPLY_CHARS,
     DiscussionNotes,
@@ -47,11 +48,11 @@ from metanoia_ai.domain.project_discussion import (
 from metanoia_ai.domain.task_breakdown import BadDraftError, ReplyKind
 from metanoia_ai.prompts import load_prompt
 
-PROMPT_VERSION = "project_breakdown_v5"  # v5: updates hold only new work (FR-08b-9)
+PROMPT_VERSION = "project_breakdown_v6"  # Adds project-level user confirmations.
 # Added after the main prompt only when the message has documents (FR-08b-2 #15),
 # so a chat without documents sends exactly the v2 prompt (AC8).
 DOCUMENTS_PROMPT_VERSION = "project_documents_v2"  # v2: spreadsheets (FR-08b-10)
-DISCUSS_PROMPT_VERSION = "project_discuss_v3"
+DISCUSS_PROMPT_VERSION = "project_discuss_v4"
 LANGUAGE_NAMES = {Language.VI: "Vietnamese", Language.EN: "English"}
 # FR-08b-3: the button that turns the discussion into a plan (named in the prompt).
 PLAN_BUTTON = {Language.VI: "Lên kế hoạch", Language.EN: "Plan"}
@@ -96,6 +97,11 @@ class ProjectAnswer(BaseModel):
     reminders: list[str]
 
 
+class CorrectionAnswer(BaseModel):
+    topic: ContextTopic
+    quote: str
+
+
 class DiscussAnswer(BaseModel):
     """FR-08b-3: the JSON shape of a discussion answer. No milestones, no tasks."""
 
@@ -105,6 +111,7 @@ class DiscussAnswer(BaseModel):
     questions: list[str]
     risks: list[str]
     ready_to_plan: bool
+    correction: CorrectionAnswer | None = None
 
 
 def answer_schema(domain_ids: Sequence[UUID]) -> dict[str, Any]:
@@ -133,6 +140,7 @@ class PromptProject:
     deadline: date | None
     existing_milestones: tuple[str, ...] = ()
     existing_tasks: tuple[str, ...] = ()  # newest first, at most the config limit
+    confirmed: tuple[ConfirmedFact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -172,6 +180,10 @@ def project_to_json(project: PromptProject) -> dict[str, object]:
     }
     if project.description:
         data["description"] = project.description
+    if project.confirmed:
+        data["user_confirmed_context"] = {
+            fact.topic.value: fact.statement for fact in project.confirmed
+        }
     return data
 
 
@@ -323,6 +335,7 @@ class ProjectReply:
     text: str
     draft: ProjectDraft | None  # None for a question; deadlines filled, no duplicates
     notes: DiscussionNotes | None = None  # FR-08b-3: set only for a discussion answer
+    correction: ConfirmedFact | None = None
 
 
 @dataclass(frozen=True)
@@ -380,7 +393,9 @@ def check_answer(
     return ProjectReply(answer.kind, context.language, reply, draft)
 
 
-def check_discuss_answer(text: str, language: Language) -> ProjectReply:
+def check_discuss_answer(
+    text: str, language: Language, latest: str = ""
+) -> ProjectReply:
     """FR-08b-3: parse a discussion answer. Any problem → BadAnswerError."""
     try:
         answer = DiscussAnswer.model_validate_json(text)
@@ -401,7 +416,12 @@ def check_discuss_answer(text: str, language: Language) -> ProjectReply:
         )
     except BadDraftError as error:
         raise BadAnswerError(str(error)) from error
-    return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes)
+    correction = None
+    if answer.correction is not None:
+        quote = answer.correction.quote.strip()
+        if 1 <= len(quote) <= 400 and quote in latest:
+            correction = ConfirmedFact(answer.correction.topic, quote)
+    return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes, correction)
 
 
 def retry_hint(reason: str) -> str:
@@ -528,7 +548,7 @@ class ProjectChatWriter:
         result = await self.caller.call(
             prompt,
             DiscussAnswer.model_json_schema(),
-            lambda text: check_discuss_answer(text, language),
+            lambda text: check_discuss_answer(text, language, message),
             retry_hint,
         )
         return ProjectChatResult(reply=result.value, calls=result.calls)

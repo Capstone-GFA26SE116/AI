@@ -36,6 +36,17 @@ COMMAND_LABELS = frozenset(t.value for t in WRITE_TOOLS)  # FR-22c
 # FR-22d: always left to the LLM (it reads the times and names in the sentence).
 RESHUFFLE_LABELS = frozenset(t.value for t in RESHUFFLE_TOOLS)
 # A sentence with one of these may ask to move the schedule: the LLM decides (FR-22d).
+APPOINTMENT_PHRASES = (
+    "cuoc hen",
+    "cuoc hop",
+    "lich hen",
+    "lich hop",
+    "hen voi",
+    "them cuoc",
+    "doi gio hop",
+    "appointment",
+    "meeting",
+)
 RESHUFFLE_PHRASES = (
     "viec gap",
     "khan cap",
@@ -402,7 +413,7 @@ def local_choice(
     """A sure tool choice, or None to ask the LLM. Names are found by the caller (#4)."""
     if is_follow_up(text, has_history):
         return None  # needs the earlier turns: the LLM reads it better (#6)
-    if has_phrase(text, RESHUFFLE_PHRASES):
+    if has_phrase(text, RESHUFFLE_PHRASES + APPOINTMENT_PHRASES):
         return None  # FR-22d: may ask to move the schedule; the LLM reads the details
     guess = router.guess(text)
     if guess is not None and guess.label in RESHUFFLE_LABELS:

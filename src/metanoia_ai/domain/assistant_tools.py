@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import time
+from datetime import date, time
 from enum import StrEnum
 
 from metanoia_ai.domain.spoken_period import SpokenPeriod
@@ -45,6 +45,9 @@ class ToolName(StrEnum):
     INSERT_BLOCK = "insert_block"
     POSTPONE_TASK = "postpone_task"
     CATCH_UP = "catch_up"
+    ADD_APPOINTMENT = "add_appointment"
+    UPDATE_APPOINTMENT = "update_appointment"
+    DELETE_APPOINTMENT = "delete_appointment"
     UNSUPPORTED = "unsupported"
     SMALLTALK = "smalltalk"
 
@@ -63,12 +66,16 @@ WRITE_TOOLS = frozenset(
 RESHUFFLE_TOOLS = frozenset(
     {ToolName.INSERT_BLOCK, ToolName.POSTPONE_TASK, ToolName.CATCH_UP}
 )
+APPOINTMENT_TOOLS = frozenset(
+    {ToolName.ADD_APPOINTMENT, ToolName.UPDATE_APPOINTMENT, ToolName.DELETE_APPOINTMENT}
+)
 # The tools that read data (#3). Smalltalk and unsupported never call anything.
 READ_TOOLS = (
     frozenset(ToolName)
     - {ToolName.UNSUPPORTED, ToolName.SMALLTALK}
     - WRITE_TOOLS
     - RESHUFFLE_TOOLS
+    - APPOINTMENT_TOOLS
 )
 # Tools that take a spoken task / project name, matched by code (#6).
 # For upcoming_milestones the name is optional: no name → all active projects.
@@ -105,6 +112,7 @@ class ToolChoice:
     minutes: int | None = None  # extend_timer (FR-22c #3); insert_block length (FR-22d)
     start_time: time | None = None  # insert_block only (FR-22d), on the user's clock
     end_time: time | None = None  # insert_block only
+    appointment_date: date | None = None
     low_confidence: bool = False  # the LLM picked something else, but too unsure (#12)
 
 
@@ -124,6 +132,7 @@ def router_schema() -> dict[str, object]:
             "minutes": {"type": "integer", "minimum": 1},
             "start_time": {"type": "string"},  # "HH:MM", 24 h (FR-22d)
             "end_time": {"type": "string"},
+            "appointment_date": {"type": "string"},  # YYYY-MM-DD
             "confidence": {"type": "number", "minimum": 0, "maximum": 1},
         },
         "required": ["tool", "confidence"],
@@ -181,6 +190,21 @@ def parse_choice(raw: object, min_confidence: float = MIN_CONFIDENCE) -> ToolCho
         case ToolName.EXTEND_TIMER:
             return ToolChoice(
                 tool, confidence, minutes=clamp_minutes(raw.get("minutes"))
+            )
+        case _ if tool in APPOINTMENT_TOOLS:
+            day = raw.get("appointment_date")
+            try:
+                day = date.fromisoformat(day) if isinstance(day, str) else None
+            except ValueError:
+                day = None
+            return ToolChoice(
+                tool,
+                confidence,
+                name=name,
+                appointment_date=day,
+                start_time=clock_time(raw.get("start_time")),
+                end_time=clock_time(raw.get("end_time")),
+                minutes=block_minutes(raw.get("minutes")),
             )
         case ToolName.INSERT_BLOCK:
             return ToolChoice(

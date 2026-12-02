@@ -4,6 +4,7 @@ POST because of the body and because it uses one AI call; it changes no business
 data (AC3): it only writes AIUsageLog and the AI call counter.
 """
 
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -82,6 +83,18 @@ class ActionResponse(BaseModel):
     stop_reason: FocusStop | None = None  # "Completed" / "Interrupted" (Backend names)
     minutes: int | None = None
     proposal_id: UUID | None = None
+    appointment_start: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    appointment_end: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    previous_start: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    previous_end: datetime | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # FR-22d: the same body as /schedule/insert-block, /postpone or /catch-up
     preview: InsertResponse | PostponeResponse | CatchUpResponse | None = None
 

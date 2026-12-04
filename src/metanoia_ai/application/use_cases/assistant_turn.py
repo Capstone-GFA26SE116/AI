@@ -75,24 +75,39 @@ from metanoia_ai.domain.assistant_tools import (
     parse_choice,
     router_schema,
 )
-from metanoia_ai.domain.briefing import schedule_between
-from metanoia_ai.domain.local_router import LocalRouter, LocalSettings, local_choice
+from metanoia_ai.domain.briefing import falls_on, schedule_between
+from metanoia_ai.domain.local_router import (
+    WRITE_PHRASES,
+    LocalRouter,
+    LocalSettings,
+    has_phrase,
+    local_choice,
+)
 from metanoia_ai.domain.memory_text import mask_contact
 from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
 from metanoia_ai.domain.reshuffle import InsertPlan
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
-from metanoia_ai.domain.spoken_period import SpokenPeriod, period_range
+from metanoia_ai.domain.spoken_period import (
+    SpokenPeriod,
+    explicit_calendar_query,
+    period_range,
+)
 from metanoia_ai.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "assistant_router_v6"
+PROMPT_VERSION = "assistant_router_v7"
 NOW_FORMAT = "%Y-%m-%d %H:%M"
 # FR-22c #4: a voice-started timer is attached to the task's slot starting this soon.
 SLOT_AHEAD_MINUTES = 30
 DEFAULT_BLOCK_MINUTES = 60  # FR-22d #12: an urgent block said without an end
 ACTIVE_PROJECT = "Active"
+CALENDAR_DATE_QUESTION = {
+    Language.VI: "Bạn muốn xem lịch ngày nào? Bạn có thể nói ngày 7 tháng 12, tuần này hoặc tuần sau.",
+    Language.EN: "Which date do you mean? Give a date or say this week or next week.",
+}
+
 # Named tools whose name is a task (the others name a project).
 TASK_NAMED_TOOLS = frozenset({ToolName.SIMILAR_TASK_TIME, ToolName.START_TIMER})
 # Milestones still to deliver; Delivered / Approved ones are done for the user.
@@ -282,6 +297,40 @@ class AssistantTurn:
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
 
+        if (
+            explicit_calendar_query(request.text, now) is not None
+            and (
+                has_phrase(
+                    request.text,
+                    ("lich", "schedule", "calendar", "phai lam", "can lam", "viec gi"),
+                )
+                or (
+                    request.history
+                    and request.history[-1].role == "assistant"
+                    and request.history[-1].text in CALENDAR_DATE_QUESTION.values()
+                )
+            )
+            and not has_phrase(
+                request.text,
+                (
+                    *WRITE_PHRASES,
+                    "chen",
+                    "doi",
+                    "doi lich",
+                    "sap xep",
+                    "move",
+                    "reschedule",
+                ),
+            )
+        ):
+            return await self._run(
+                ToolChoice(ToolName.SCHEDULE_FOR, 1.0),
+                request,
+                now,
+                zone,
+                self._calls_left(plan),
+            )
+
         local = await self._local_choice(request)
         if local is not None:
             return await self._run(local, request, now, zone, self._calls_left(plan))
@@ -434,13 +483,46 @@ class AssistantTurn:
                 return answer(reply, Emotion.NEUTRAL if lines else Emotion.HAPPY)
             case ToolName.SCHEDULE_FOR:
                 period = choice.period or SpokenPeriod.TODAY
-                window = period_range(period, now, zone)
+                explicit = explicit_calendar_query(request.text, now)
+                if explicit is not None and explicit.window is None:
+                    return Turn(
+                        TurnKind.CLARIFY,
+                        tool,
+                        CALENDAR_DATE_QUESTION[lang],
+                        Emotion.THINKING,
+                    )
+                window = (
+                    explicit.window
+                    if explicit and explicit.window
+                    else period_range(period, now, zone)
+                )
                 rows = await self.repo.schedule(user, window.start, window.end)
                 schedule = schedule_between(
                     rows.slots, rows.fixed_tasks, rows.events, window, now, zone
                 )
                 lines = [TimedLine(i.title, i.start) for i in schedule.items]
-                return answer(say.schedule_text(period, lines, zone, lang))
+                if explicit is not None:
+                    lines.extend(
+                        TimedLine(
+                            event.title, max(event.start, window.start), all_day=True
+                        )
+                        for event in rows.events
+                        if event.is_all_day
+                        and not event.is_cancelled
+                        and not event.is_created_by_metanoia
+                        and falls_on(event.start, event.end, window)
+                    )
+                    lines.sort(key=lambda item: item.at)
+                return answer(
+                    say.schedule_text(
+                        period,
+                        lines,
+                        zone,
+                        lang,
+                        date_window=window if explicit else None,
+                        week=explicit.week if explicit else False,
+                    )
+                )
             case ToolName.RUNNING_TIMER:
                 focus = await self.backend.current_focus(request.auth_header)
                 if focus is None:

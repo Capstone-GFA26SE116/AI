@@ -88,6 +88,7 @@ from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
 from metanoia_ai.domain.reshuffle import InsertPlan
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
+from metanoia_ai.domain.spoken_appointment import spoken_appointment
 from metanoia_ai.domain.spoken_period import (
     SpokenPeriod,
     explicit_calendar_query,
@@ -296,6 +297,12 @@ class AssistantTurn:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        appointment = spoken_appointment(request.text, now)
+        if appointment is not None:
+            return await self._run(
+                appointment, request, now, zone, self._calls_left(plan)
+            )
 
         if (
             explicit_calendar_query(request.text, now) is not None
@@ -892,16 +899,25 @@ class AssistantTurn:
         start_clock = choice.start_time or (
             old_start.time() if old_start and choice.appointment_date else None
         )
-        if (
-            not title
-            or day is None
-            or start_clock is None
-            or (not existing and choice.end_time is None and choice.minutes is None)
-        ):
+        missing = []
+        if not title:
+            missing.append("tên cuộc hẹn" if vi else "the appointment name")
+        if day is None:
+            missing.append("ngày hẹn" if vi else "the date")
+        if start_clock is None:
+            missing.append(
+                "giờ bắt đầu (sáng hay tối)" if vi else "the start time (am or pm)"
+            )
+        if not existing and choice.end_time is None and choice.minutes is None:
+            missing.append(
+                "giờ kết thúc hoặc thời lượng" if vi else "the end time or duration"
+            )
+        if missing:
+            details = ", ".join(missing)
             return answer(
-                "Bạn cho mình tên cuộc hẹn, ngày và giờ rõ sáng hay tối nhé."
+                f"Bạn cho mình biết {details} nhé."
                 if vi
-                else "Please give me the appointment name, date and unambiguous times."
+                else f"Please provide {details}."
             )
         start = datetime.combine(day, start_clock, tzinfo=zone)
         if existing and choice.end_time is None and choice.minutes is None:

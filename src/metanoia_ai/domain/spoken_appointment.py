@@ -1,14 +1,22 @@
-"""Read explicit Vietnamese appointment commands without a model round trip."""
+"""Read explicit Vietnamese calendar commands without a model round trip."""
 
 import re
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 
 from metanoia_ai.domain.assistant_tools import ToolChoice, ToolName
+from metanoia_ai.domain.spoken_period import explicit_calendar_query
 
 # Match the original text so that accents and capitalization in the title survive.
 _ADD = re.compile(
     r"thêm cuộc hẹn\s+(?P<title>.+?)\s+(?P<day>ngày mai|hôm nay|mai)"
+    r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
+    re.IGNORECASE,
+)
+_INSERT = re.compile(
+    r"chèn việc gấp\s+(?P<title>.+?)\s+"
+    r"(?P<day>ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(?:\s+năm\s+\d{4})?"
+    r"|(?:ngày\s+)?\d{1,2}/\d{1,2}(?:/\d{4})?)"
     r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
     re.IGNORECASE,
 )
@@ -34,7 +42,24 @@ def spoken_appointment(text: str, now: datetime) -> ToolChoice | None:
         return None
     day = now.date() + timedelta(days=command["day"].lower() != "hôm nay")
     choice = ToolChoice(ToolName.ADD_APPOINTMENT, 1.0, name=title, appointment_date=day)
-    hours = _RANGE.fullmatch(command["hours"].strip())
+    return _with_hours(choice, command["hours"])
+
+
+def spoken_urgent_block(text: str, now: datetime) -> ToolChoice | None:
+    command = _INSERT.fullmatch(text.strip())
+    if command is None:
+        return None
+    title = command["title"].strip(' ,:"“”')
+    if not title or len(title) > 200:
+        return None
+    date_query = explicit_calendar_query(command["day"], now)
+    day = date_query.window.start.date() if date_query and date_query.window else None
+    choice = ToolChoice(ToolName.INSERT_BLOCK, 1.0, name=title, appointment_date=day)
+    return _with_hours(choice, command["hours"]) or choice
+
+
+def _with_hours(choice: ToolChoice, text: str) -> ToolChoice | None:
+    hours = _RANGE.fullmatch(text.strip())
     if hours is None:
         return None  # Let the normal router interpret other phrasing.
     h1, m1, part1, h2, m2, part2 = hours.groups()

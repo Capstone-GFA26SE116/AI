@@ -88,7 +88,10 @@ from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
 from metanoia_ai.domain.reshuffle import InsertPlan
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
-from metanoia_ai.domain.spoken_appointment import spoken_appointment
+from metanoia_ai.domain.spoken_appointment import (
+    spoken_appointment,
+    spoken_urgent_block,
+)
 from metanoia_ai.domain.spoken_period import (
     SpokenPeriod,
     explicit_calendar_query,
@@ -302,6 +305,19 @@ class AssistantTurn:
         if appointment is not None:
             return await self._run(
                 appointment, request, now, zone, self._calls_left(plan)
+            )
+
+        urgent_block = spoken_urgent_block(request.text, now)
+        if urgent_block is not None:
+            if urgent_block.appointment_date is None:
+                return Turn(
+                    TurnKind.CLARIFY,
+                    ToolName.INSERT_BLOCK,
+                    CALENDAR_DATE_QUESTION[request.language],
+                    Emotion.THINKING,
+                )
+            return await self._run(
+                urgent_block, request, now, zone, self._calls_left(plan)
             )
 
         if (
@@ -1077,10 +1093,12 @@ def block_times(
 ) -> tuple[datetime, datetime] | None:
     """The spoken block on the user's clock; None when no start time was said (#12).
     No end and no length → 60 minutes. An end not after the start → None (ask again)."""
-    if choice.start_time is None:
+    if choice.start_time is None or (
+        choice.appointment_date is not None and choice.end_time is None
+    ):
         return None
-    day = now.astimezone(zone).date()
-    if choice.period is SpokenPeriod.TOMORROW:
+    day = choice.appointment_date or now.astimezone(zone).date()
+    if choice.appointment_date is None and choice.period is SpokenPeriod.TOMORROW:
         day += timedelta(days=1)
     start = datetime.combine(day, choice.start_time, tzinfo=zone)
     if choice.end_time is not None:

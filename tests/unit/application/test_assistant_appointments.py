@@ -59,3 +59,35 @@ def test_delete_rejects_a_flexible_task_or_wrong_date():
     )
     assert ask(use_case).action is None
     assert ask(use_case).action is None
+
+
+def test_iphone_repro_creates_preview_without_waiting_for_model():
+    use_case, _, _quota, llm, *_ = setup(local=True)
+    turn = ask(
+        use_case,
+        "Thêm cuộc hẹn Gặp khách hàng ngày mai từ 7 giờ sáng đến 9 giờ sáng",
+    )
+    assert turn.kind is TurnKind.CONFIRM
+    assert turn.action.type is ActionType.ADD_APPOINTMENT
+    preview = turn.action.preview
+    assert preview.title == "Gặp khách hàng"
+    assert preview.plan.block.start == at(7) + timedelta(days=1)
+    assert preview.plan.block.end == at(9) + timedelta(days=1)
+    assert llm.prompts == []
+
+
+def test_recognizes_mixed_spoken_and_numeric_hours_with_trailing_morning():
+    use_case, *_ = setup(local=True)
+    turn = ask(use_case, "Thêm cuộc hẹn Gặp khách hàng ngày mai 7h tới 09.00 sáng")
+    assert turn.action.preview.plan.block.start.hour == 7
+    assert turn.action.preview.plan.block.end.hour == 9
+
+
+def test_requests_hours_without_asking_again_for_known_title_and_day():
+    use_case, _, _quota, llm, *_ = setup(local=True)
+    turn = ask(use_case, "Thêm cuộc hẹn Gặp khách hàng ngày mai từ 7 giờ tới 9 giờ")
+    assert turn.action is None
+    assert "giờ bắt đầu" in turn.reply
+    assert "tên cuộc hẹn" not in turn.reply
+    assert "ngày hẹn" not in turn.reply
+    assert llm.prompts == []

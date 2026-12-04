@@ -1,0 +1,52 @@
+"""Read explicit Vietnamese appointment commands without a model round trip."""
+
+import re
+from dataclasses import replace
+from datetime import datetime, time, timedelta
+
+from metanoia_ai.domain.assistant_tools import ToolChoice, ToolName
+
+# Match the original text so that accents and capitalization in the title survive.
+_ADD = re.compile(
+    r"thêm cuộc hẹn\s+(?P<title>.+?)\s+(?P<day>ngày mai|hôm nay|mai)"
+    r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
+    re.IGNORECASE,
+)
+_CLOCK = r"(\d{1,2})(?:(?::|\.|h)\s*(\d{2})|\s*(?:giờ|h))?\s*(sáng|chiều|tối)?"
+_RANGE = re.compile(_CLOCK + r"\s*(?:đến|tới|[-–])\s*" + _CLOCK, re.IGNORECASE)
+
+
+def _clock(hour: str, minute: str | None, part: str | None) -> time | None:
+    h, m = int(hour), int(minute or 0)
+    if h > 23 or m > 59 or (part and not 1 <= h <= 12):
+        return None
+    if part:
+        h = h % 12 + (12 if part.lower() in {"chiều", "tối"} else 0)
+    return time(h, m)
+
+
+def spoken_appointment(text: str, now: datetime) -> ToolChoice | None:
+    command = _ADD.fullmatch(text.strip())
+    if command is None:
+        return None
+    title = command["title"].strip(' ,:"“”')
+    if not title or len(title) > 200:
+        return None
+    day = now.date() + timedelta(days=command["day"].lower() != "hôm nay")
+    choice = ToolChoice(ToolName.ADD_APPOINTMENT, 1.0, name=title, appointment_date=day)
+    hours = _RANGE.fullmatch(command["hours"].strip())
+    if hours is None:
+        return None  # Let the normal router interpret other phrasing.
+    h1, m1, part1, h2, m2, part2 = hours.groups()
+    # A trailing "sáng" qualifies the whole range, as in "7h tới 09.00 sáng".
+    start = _clock(h1, m1, part1 or (part2 if part2 and int(h1) <= 12 else None))
+    end = _clock(h2, m2, part2 or (part1 if part1 and int(h2) <= 12 else None))
+    if not (
+        part1
+        or part2
+        or (m1 is not None and m2 is not None)
+        or int(h1) > 12
+        or int(h2) > 12
+    ):
+        return choice
+    return replace(choice, start_time=start, end_time=end)

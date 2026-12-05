@@ -315,6 +315,27 @@ def has_phrase(text: str, phrases: Iterable[str]) -> bool:
     return any(f" {p.strip()} " in words for p in phrases)
 
 
+# A question about supported calendar operations has no appointment title or time.
+# Match the entire question so a polite command with details still reaches the tool router.
+_CALENDAR_OPERATION = r"(?:them|tao|dat|xem|sua|xoa|doi gio|doi ngay|doi|doi lai)"
+_CALENDAR_OBJECT = r"(?:lich(?: hen| hop)?|cuoc hen|cuoc hop)"
+_CALENDAR_HELP = re.compile(
+    rf"(?:ban |tro ly |ai )?(?:co the|co)\s+"
+    rf"{_CALENDAR_OPERATION}(?: {_CALENDAR_OBJECT})?"
+    rf"(?: (?:va |hoac )?{_CALENDAR_OPERATION}(?: {_CALENDAR_OBJECT})?)* "
+    r"(?:duoc )?khong(?: vay| a| ak)?"
+)
+
+
+def asks_about_calendar_capabilities(text: str) -> bool:
+    """Recognize general Vietnamese help questions without routing an action."""
+    normalized = fold(text)
+    return (
+        has_phrase(normalized, ("lich", "lich hen", "lich hop", "cuoc hen", "cuoc hop"))
+        and _CALENDAR_HELP.fullmatch(normalized) is not None
+    )
+
+
 def ngrams(text: str) -> Counter[str]:
     padded = f" {fold(text.replace(NAME_SLOT, ' '))} "
     grams: Counter[str] = Counter()

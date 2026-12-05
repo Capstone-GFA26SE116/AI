@@ -784,9 +784,9 @@ def timer_without_slot_text(lang: Language) -> str:
 
 def unsupported_text(lang: Language) -> str:
     return _say(
-        "Mình chưa làm được việc này. Tạo, sửa hay xoá thì bạn làm trên màn hình nhé."
+        "Mình chưa hiểu hoặc chưa hỗ trợ yêu cầu này. Bạn có thể hỏi mình làm được gì."
         if lang is Language.VI
-        else "I can't do that yet. Please create, change or delete things on the screen."
+        else "I couldn't understand that request or can't do it yet. You can ask what I can do."
     )
 
 
@@ -807,11 +807,12 @@ def smalltalk_text(kind: SmalltalkKind, lang: Language) -> str:
             )
         case SmalltalkKind.HELP:
             text = (
-                "Bạn có thể hỏi mình về lịch hôm nay, deadline gấp, "
-                "tiến độ dự án hay giờ làm việc hiệu quả."
+                "Mình có thể xem lịch, thêm, đổi giờ hoặc xóa cuộc hẹn cá nhân "
+                "và đề xuất dời việc khi chèn việc gấp. "
+                "Bạn xác nhận trước khi mình lưu thay đổi."
                 if vi
-                else "You can ask me about today's plan, urgent deadlines, "
-                "project progress or your best working hours."
+                else "I can show your calendar, add, move or delete personal appointments, "
+                "and suggest moving work to fit an urgent item. You confirm before changes are saved."
             )
     return _say(text)
 

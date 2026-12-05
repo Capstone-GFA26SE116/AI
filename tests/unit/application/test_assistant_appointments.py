@@ -1,6 +1,8 @@
 from datetime import timedelta
 from uuid import UUID
 
+import pytest
+
 from metanoia_ai.application.use_cases.assistant_turn import ActionType, TurnKind
 from tests.unit.application.test_assistant_turn import NOW, ask, at, pick, setup
 
@@ -90,4 +92,30 @@ def test_requests_hours_without_asking_again_for_known_title_and_day():
     assert "giờ bắt đầu" in turn.reply
     assert "tên cuộc hẹn" not in turn.reply
     assert "ngày hẹn" not in turn.reply
+    assert llm.prompts == []
+
+
+@pytest.mark.parametrize(
+    ("request_text", "title"),
+    [
+        (
+            "Chiều nay thêm lịch họp với tem từ 1.00 chiều tới 03.00 chiều",
+            "họp với tem",
+        ),
+        ("Chiều nay, tạo lịch hẹn Họp nhóm từ 1 đến 3.", "Họp nhóm"),
+        ("Thêm lịch Họp nhóm chiều nay từ 13:00 đến 15:00", "Họp nhóm"),
+    ],
+)
+def test_spoken_appointment_with_natural_word_order(request_text, title):
+    use_case, _, _quota, llm, *_ = setup(local=True)
+
+    turn = ask(use_case, request_text)
+
+    assert turn.kind is TurnKind.CONFIRM
+    assert turn.action.type is ActionType.ADD_APPOINTMENT
+    preview = turn.action.preview
+    assert preview.title == title
+    assert preview.plan.block.start == at(13)
+    assert preview.plan.block.end == at(15)
+    assert preview.plan.moves == ()
     assert llm.prompts == []

@@ -8,9 +8,16 @@ from metanoia_ai.domain.assistant_tools import ToolChoice, ToolName
 from metanoia_ai.domain.spoken_period import explicit_calendar_query
 
 # Match the original text so that accents and capitalization in the title survive.
+_APPOINTMENT_VERB = r"(?:thêm|tạo)\s+(?:cuộc hẹn|lịch(?:\s+hẹn)?)"
+_RELATIVE_DAY = r"ngày mai|hôm nay|(?:sáng|chiều|tối)\s+nay|mai"
 _ADD = re.compile(
-    r"thêm cuộc hẹn\s+(?P<title>.+?)\s+(?P<day>ngày mai|hôm nay|mai)"
+    rf"{_APPOINTMENT_VERB}\s+(?P<title>.+?)\s+(?P<day>{_RELATIVE_DAY})"
     r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
+    re.IGNORECASE,
+)
+_ADD_DAY_FIRST = re.compile(
+    rf"(?P<day>{_RELATIVE_DAY})\s*,?\s+{_APPOINTMENT_VERB}\s+"
+    r"(?P<title>.+?)\s*,?\s+từ\s+(?P<hours>.+?)[.?!]?",
     re.IGNORECASE,
 )
 _INSERT = re.compile(
@@ -34,15 +41,18 @@ def _clock(hour: str, minute: str | None, part: str | None) -> time | None:
 
 
 def spoken_appointment(text: str, now: datetime) -> ToolChoice | None:
-    command = _ADD.fullmatch(text.strip())
+    text = text.strip()
+    command = _ADD.fullmatch(text) or _ADD_DAY_FIRST.fullmatch(text)
     if command is None:
         return None
     title = command["title"].strip(' ,:"“”')
     if not title or len(title) > 200:
         return None
-    day = now.date() + timedelta(days=command["day"].lower() != "hôm nay")
+    day_words = command["day"].lower().split()
+    day = now.date() + timedelta(days=day_words[-1] == "mai")
+    default_part = day_words[0] if day_words[0] in {"sáng", "chiều", "tối"} else None
     choice = ToolChoice(ToolName.ADD_APPOINTMENT, 1.0, name=title, appointment_date=day)
-    return _with_hours(choice, command["hours"])
+    return _with_hours(choice, command["hours"], default_part=default_part)
 
 
 def spoken_urgent_block(text: str, now: datetime) -> ToolChoice | None:
@@ -58,17 +68,22 @@ def spoken_urgent_block(text: str, now: datetime) -> ToolChoice | None:
     return _with_hours(choice, command["hours"]) or choice
 
 
-def _with_hours(choice: ToolChoice, text: str) -> ToolChoice | None:
+def _with_hours(
+    choice: ToolChoice, text: str, *, default_part: str | None = None
+) -> ToolChoice | None:
     hours = _RANGE.fullmatch(text.strip())
     if hours is None:
         return None  # Let the normal router interpret other phrasing.
     h1, m1, part1, h2, m2, part2 = hours.groups()
     # A trailing "sáng" qualifies the whole range, as in "7h tới 09.00 sáng".
-    start = _clock(h1, m1, part1 or (part2 if part2 and int(h1) <= 12 else None))
-    end = _clock(h2, m2, part2 or (part1 if part1 and int(h2) <= 12 else None))
+    start = _clock(
+        h1, m1, part1 or ((part2 or default_part) if int(h1) <= 12 else None)
+    )
+    end = _clock(h2, m2, part2 or ((part1 or default_part) if int(h2) <= 12 else None))
     if not (
         part1
         or part2
+        or default_part
         or (m1 is not None and m2 is not None)
         or int(h1) > 12
         or int(h2) > 12

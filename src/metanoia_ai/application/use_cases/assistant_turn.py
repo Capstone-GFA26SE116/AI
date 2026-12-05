@@ -80,6 +80,7 @@ from metanoia_ai.domain.local_router import (
     WRITE_PHRASES,
     LocalRouter,
     LocalSettings,
+    asks_about_calendar_capabilities,
     has_phrase,
     local_choice,
 )
@@ -300,6 +301,15 @@ class AssistantTurn:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        if asks_about_calendar_capabilities(request.text):
+            return await self._run(
+                ToolChoice(ToolName.SMALLTALK, 1.0, smalltalk=SmalltalkKind.HELP),
+                request,
+                now,
+                zone,
+                self._calls_left(plan),
+            )
 
         appointment = spoken_appointment(request.text, now)
         if appointment is not None:

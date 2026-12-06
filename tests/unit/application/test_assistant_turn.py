@@ -588,7 +588,7 @@ def test_unsupported_calls_no_source(answer: str) -> None:
         None,
         Emotion.NEUTRAL,
     )
-    assert turn.reply.startswith("Mình chưa làm được việc này.")
+    assert turn.reply.startswith("Mình chưa hiểu hoặc chưa hỗ trợ yêu cầu này.")
     assert len(turn.suggestions) == 3
     assert sources.called == [] and backend.calls == [] and repo.schedule_reads == []
     assert charged(quota) == 4  # the LLM ran: 1 call (#7)
@@ -1039,3 +1039,38 @@ def test_the_backend_reader_has_no_write_method() -> None:
         "pending_proposal",
         "milestones",
     }
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Bạn có thể thêm xóa sửa lịch hoặc dời lịch không",
+        "Bạn có thể đổi giờ cuộc hẹn được không?",
+        "AI có sửa lịch hẹn không?",
+    ],
+)
+def test_calendar_capability_questions_explain_supported_commands(question):
+    use_case, repo, quota, llm, backend, _ = setup()
+
+    turn = ask(use_case, question)
+
+    assert turn.kind is TurnKind.SMALLTALK
+    assert "xóa cuộc hẹn cá nhân" in turn.reply
+    assert "xác nhận" in turn.reply
+    assert turn.action is None
+    assert repo.schedule_reads == []
+    assert backend.calls == []
+    assert llm.prompts == []
+    assert charged(quota) == 3
+
+
+def test_polite_calendar_request_still_routes_to_the_appointment_tool():
+    use_case, _, _, llm, *_ = setup(
+        pick("update_appointment", name="Họp khách", start_time="17:00")
+    )
+
+    turn = ask(use_case, "Bạn có thể đổi giờ cuộc hẹn Họp khách sang 17:00 không?")
+
+    assert turn.kind is TurnKind.CONFIRM
+    assert turn.action.type is ActionType.UPDATE_APPOINTMENT
+    assert len(llm.prompts) == 1

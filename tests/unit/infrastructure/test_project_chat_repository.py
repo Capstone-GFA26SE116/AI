@@ -24,6 +24,11 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectDraft,
     ProjectNumbers,
 )
+from metanoia_ai.domain.project_context import (
+    CONTEXT_VERSION,
+    ConfirmedFact,
+    ContextTopic,
+)
 from metanoia_ai.domain.project_discussion import (
     DiscussionNotes,
     ProjectUpdate,
@@ -43,6 +48,9 @@ from metanoia_ai.infrastructure.db.project_chat_repository import (
     to_document,
     to_message,
     to_project,
+)
+from metanoia_ai.infrastructure.db.project_context_repository import (
+    SqlProjectContextStore,
 )
 
 DESIGN = UUID(int=1)
@@ -349,6 +357,19 @@ def test_add_message_saves_notes_in_proposal_json():
     )
     assert json.loads(session.params["proposal"])["version"] == "project_discuss_v1"
     assert message.notes == NOTES and message.draft is None
+
+
+def test_user_confirmation_uses_the_sender_allowed_by_proposal_constraint():
+    session = AddMessageSession()
+    fact = ConfirmedFact(ContextTopic.SCOPE, "Dự án chỉ làm bản web.")
+    asyncio.run(SqlProjectContextStore(session).record(uuid4(), uuid4(), fact))
+
+    assert session.params["sender"] == "AI"
+    assert json.loads(session.params["proposal"]) == {
+        "version": CONTEXT_VERSION,
+        "topic": "scope",
+        "statement": fact.statement,
+    }
 
 
 def test_add_message_refuses_a_draft_and_notes_together():

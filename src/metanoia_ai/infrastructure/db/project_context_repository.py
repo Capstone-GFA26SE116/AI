@@ -22,7 +22,8 @@ FACTS = text("""
     JOIN "ChatConversation" cv ON cv."Id" = m."ConversationId"
     JOIN "Project" p ON p."Id" = cv."ProjectId"
     WHERE p."UserId" = :user_id AND p."Id" = :project_id AND cv."Scope" = 'Project'
-      AND m."ProposalJson"->>'version' = :version AND m."Sender" = 'User'
+      AND m."ProposalJson"->>'version' = :version
+      AND m."Sender" IN ('AI', 'User')
     ORDER BY m."ProposalJson"->>'topic', m."CreatedAt" DESC, m."Id" DESC
 """)
 
@@ -43,12 +44,14 @@ class SqlProjectContextStore:
     async def record(
         self, user_id: UUID, conversation_id: UUID, fact: ConfirmedFact
     ) -> None:
+        # PostgreSQL reserves ProposalJson for AI rows. This metadata row is
+        # excluded from chat history by its version. The fact still comes from the user.
         row = await self.session.execute(
             ADD_MESSAGE,
             {
                 "user_id": user_id,
                 "conversation_id": conversation_id,
-                "sender": "User",
+                "sender": "AI",
                 "content": fact.statement,
                 "proposal": json.dumps({"version": CONTEXT_VERSION, **asdict(fact)}),
             },

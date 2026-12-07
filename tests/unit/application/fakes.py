@@ -239,6 +239,7 @@ class FakeScheduleRepository:
     def __init__(self, quota: FakeQuotaRepository) -> None:
         self.quota = quota
         self.planning: dict[UUID, PlanningData] = {}
+        self.applied_drafts: set[tuple[UUID, tuple[UUID, ...]]] = set()
         # proposal id -> (owner id, status, proposal)
         self.proposals: dict[UUID, tuple[UUID, str, NewProposal]] = {}
         self.slot_status: dict[UUID, str] = {}  # slot id -> Proposed / Cancelled
@@ -264,6 +265,11 @@ class FakeScheduleRepository:
                 self.quota.logs,
             ) = saved
             raise
+
+    async def matches_applied_draft(
+        self, user_id: UUID, task_ids: tuple[UUID, ...]
+    ) -> bool:
+        return (user_id, task_ids) in self.applied_drafts
 
     async def get_planning_data(
         self, user_id: UUID, window_start: datetime, window_end: datetime
@@ -992,7 +998,11 @@ class FakeProjectChatRepository:
         return row.task_id
 
     async def mark_applied(
-        self, user_id: UUID, conversation_id: UUID, message_id: UUID
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        task_ids: tuple[UUID, ...] = (),
     ) -> None:
         chat = self._own_chat(user_id, conversation_id)
         assert chat is not None

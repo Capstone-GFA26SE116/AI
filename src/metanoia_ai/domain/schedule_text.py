@@ -128,6 +128,16 @@ def warning_message(warning: ScheduleWarning, lang: Language) -> str:
                 f"{duration(warning.needed_minutes, lang)} chưa xếp vì đề xuất này chỉ "
                 "tính cho mấy ngày tới. Bấm Xếp lịch lại sau nhé."
             )
+        case WarningType.PREVIOUS_TASK_UNSCHEDULED, Language.EN:
+            return (
+                "This task was left unscheduled because an earlier task "
+                "could not be fully scheduled."
+            )
+        case WarningType.PREVIOUS_TASK_UNSCHEDULED, _:
+            return (
+                "Việc này chưa được xếp lịch vì một việc đứng trước "
+                "chưa xếp đủ thời gian."
+            )
         case WarningType.CALENDAR_NOT_SYNCED, Language.EN:
             return (
                 "Your Google Calendar is not synced, so some events may be "

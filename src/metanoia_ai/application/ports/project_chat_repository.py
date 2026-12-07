@@ -278,7 +278,11 @@ class ProjectChatRepository(Protocol):
         ...
 
     async def mark_applied(
-        self, user_id: UUID, conversation_id: UUID, message_id: UUID
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        task_ids: tuple[UUID, ...] = (),
     ) -> None:
         """Message IsApplied = true and chat Status = Applied (#1)."""
         ...

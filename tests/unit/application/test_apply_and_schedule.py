@@ -39,8 +39,8 @@ class FakeScheduler:
         self.error = error
         self.calls: list[tuple] = []
 
-    async def execute(self, user_id, task_ids, language):
-        self.calls.append((user_id, list(task_ids), language))
+    async def execute(self, user_id, task_ids, language, *, preserve_order=False):
+        self.calls.append((user_id, list(task_ids), language, preserve_order))
         if self.error:
             raise self.error
         return PROPOSAL
@@ -64,7 +64,7 @@ def test_schedules_only_the_tasks_just_created():
     result = apply_and_schedule(world, scheduler, Language.EN)
     created = [t.task_id for m in result.applied.milestones for t in m.tasks]
     assert created
-    assert scheduler.calls == [(USER, created, Language.EN)]
+    assert scheduler.calls == [(USER, created, Language.EN, True)]
     assert result.schedule is PROPOSAL and result.schedule_error is None
 
 

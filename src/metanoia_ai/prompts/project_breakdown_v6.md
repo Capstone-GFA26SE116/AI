@@ -22,6 +22,9 @@ When to ask first (kind "question", "milestones" = [], "reminders" = []):
 - Ask ONE short question in "reply", the most important one.
 
 What a draft is (kind "draft"):
+- List tasks within each milestone in execution order. Put prerequisite work
+  before its dependent tasks. Put final verification before production release
+  and client handover when the brief calls for those steps.
 - 1 to $max_milestones milestones, in the order they will be done. Each has 1 to
   $max_tasks_per_milestone tasks, at most $max_tasks tasks in total.
 - Cover every deliverable in the brief: each page, screen, article or other

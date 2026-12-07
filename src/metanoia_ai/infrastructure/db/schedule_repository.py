@@ -40,6 +40,18 @@ ON_CALENDAR_SLOTS = "('Approved', 'Due', 'InProgress', 'Overrun')"
 # Google connection states that mean "events may be out of date".
 UNSYNCED_CONNECTIONS = {"Expired", "Revoked"}
 
+MATCH_APPLIED_DRAFT = text("""
+    SELECT EXISTS (
+        SELECT 1 FROM "ChatMessage" m
+        JOIN "ChatConversation" c ON c."Id" = m."ConversationId"
+        JOIN "Project" p ON p."Id" = c."ProjectId"
+        WHERE p."UserId" = :user_id AND c."Scope" = 'Project'
+          AND m."ProposalJson"->'applied_task_ids' =
+              CAST(CAST(:task_ids AS text) AS jsonb)
+    )
+""")
+
+
 GET_USER = text("""
     SELECT "TimeZone", "WorkDayStart", "WorkDayEnd", "WorksOnWeekend",
            "DefaultBufferMinutes"
@@ -244,6 +256,18 @@ class SqlScheduleRepository:
             await self.session.commit()
         async with self.session.begin():
             yield
+
+    async def matches_applied_draft(
+        self, user_id: UUID, task_ids: tuple[UUID, ...]
+    ) -> bool:
+        result = await self.session.execute(
+            MATCH_APPLIED_DRAFT,
+            {
+                "user_id": user_id,
+                "task_ids": json.dumps([str(task_id) for task_id in task_ids]),
+            },
+        )
+        return result.scalar_one()
 
     async def get_planning_data(
         self, user_id: UUID, window_start: datetime, window_end: datetime

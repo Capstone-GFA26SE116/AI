@@ -191,7 +191,14 @@ class ApplyProjectBreakdown:
                         milestone_id, milestone.title, milestone.deadline, tasks, reused
                     )
                 )
-            await self.repo.mark_applied(user_id, conversation_id, message_id)
+            await self.repo.mark_applied(
+                user_id,
+                conversation_id,
+                message_id,
+                tuple(
+                    task.task_id for milestone in created for task in milestone.tasks
+                ),
+            )
         return AppliedProject(created, skipped)
 
     async def _latest_draft(

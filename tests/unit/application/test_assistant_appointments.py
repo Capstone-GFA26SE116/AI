@@ -85,6 +85,22 @@ def test_recognizes_mixed_spoken_and_numeric_hours_with_trailing_morning():
     assert turn.action.preview.plan.block.end.hour == 9
 
 
+def test_iphone_appointment_accepts_period_after_hour_and_date_last():
+    use_case, _, _quota, llm, *_ = setup(local=True)
+    turn = ask(
+        use_case,
+        "Thêm lịch học tiếng Anh từ 1 giờ chiều tới 03. chiều ngày 17 tháng 12",
+    )
+
+    assert turn.kind is TurnKind.CONFIRM
+    assert turn.action.type is ActionType.ADD_APPOINTMENT
+    preview = turn.action.preview
+    assert preview.title == "học tiếng Anh"
+    assert preview.plan.block.start == at(13).replace(month=12, day=17)
+    assert preview.plan.block.end == at(15).replace(month=12, day=17)
+    assert llm.prompts == []
+
+
 def test_requests_hours_without_asking_again_for_known_title_and_day():
     use_case, _, _quota, llm, *_ = setup(local=True)
     turn = ask(use_case, "Thêm cuộc hẹn Gặp khách hàng ngày mai từ 7 giờ tới 9 giờ")

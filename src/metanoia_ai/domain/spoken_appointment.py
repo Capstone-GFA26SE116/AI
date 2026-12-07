@@ -10,24 +10,36 @@ from metanoia_ai.domain.spoken_period import explicit_calendar_query
 # Match the original text so that accents and capitalization in the title survive.
 _APPOINTMENT_VERB = r"(?:thêm|tạo)\s+(?:cuộc hẹn|lịch(?:\s+hẹn)?)"
 _RELATIVE_DAY = r"ngày mai|hôm nay|(?:sáng|chiều|tối)\s+nay|mai"
+_EXPLICIT_DAY = (
+    r"ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(?:\s+năm\s+\d{4})?"
+    r"|(?:ngày\s+)?\d{1,2}/\d{1,2}(?:/\d{4})?"
+)
+_DAY = rf"{_RELATIVE_DAY}|{_EXPLICIT_DAY}"
 _ADD = re.compile(
-    rf"{_APPOINTMENT_VERB}\s+(?P<title>.+?)\s+(?P<day>{_RELATIVE_DAY})"
+    rf"{_APPOINTMENT_VERB}\s+(?P<title>.+?)\s+(?P<day>{_DAY})"
     r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
     re.IGNORECASE,
 )
 _ADD_DAY_FIRST = re.compile(
-    rf"(?P<day>{_RELATIVE_DAY})\s*,?\s+{_APPOINTMENT_VERB}\s+"
+    rf"(?P<day>{_DAY})\s*,?\s+{_APPOINTMENT_VERB}\s+"
     r"(?P<title>.+?)\s*,?\s+từ\s+(?P<hours>.+?)[.?!]?",
     re.IGNORECASE,
 )
+_ADD_DAY_LAST = re.compile(
+    rf"{_APPOINTMENT_VERB}\s+(?P<title>.+?)\s*,?\s+từ\s+"
+    rf"(?P<hours>.+?)\s*,?\s+(?P<day>{_DAY})[.?!]?",
+    re.IGNORECASE,
+)
 _INSERT = re.compile(
-    r"chèn việc gấp\s+(?P<title>.+?)\s+"
-    r"(?P<day>ngày\s+\d{1,2}\s+tháng\s+\d{1,2}(?:\s+năm\s+\d{4})?"
-    r"|(?:ngày\s+)?\d{1,2}/\d{1,2}(?:/\d{4})?)"
+    rf"chèn việc gấp\s+(?P<title>.+?)\s+(?P<day>{_EXPLICIT_DAY})"
     r"\s*,?\s*(?:từ\s+)?(?P<hours>.+?)[.?!]?",
     re.IGNORECASE,
 )
-_CLOCK = r"(\d{1,2})(?:(?::|\.|h)\s*(\d{2})|\s*(?:giờ|h))?\s*(sáng|chiều|tối)?"
+# Speech recognition may insert a period between a whole hour and its day part.
+_CLOCK = (
+    r"(\d{1,2})(?:(?::|\.|h)\s*(\d{2})|\s*(?:giờ|h))?"
+    r"(?:\s*\.?\s*(sáng|chiều|tối))?"
+)
 _RANGE = re.compile(_CLOCK + r"\s*(?:đến|tới|[-–])\s*" + _CLOCK, re.IGNORECASE)
 
 
@@ -42,14 +54,22 @@ def _clock(hour: str, minute: str | None, part: str | None) -> time | None:
 
 def spoken_appointment(text: str, now: datetime) -> ToolChoice | None:
     text = text.strip()
-    command = _ADD.fullmatch(text) or _ADD_DAY_FIRST.fullmatch(text)
+    command = (
+        _ADD_DAY_LAST.fullmatch(text)
+        or _ADD.fullmatch(text)
+        or _ADD_DAY_FIRST.fullmatch(text)
+    )
     if command is None:
         return None
     title = command["title"].strip(' ,:"“”')
     if not title or len(title) > 200:
         return None
     day_words = command["day"].lower().split()
-    day = now.date() + timedelta(days=day_words[-1] == "mai")
+    if re.fullmatch(_RELATIVE_DAY, command["day"], re.IGNORECASE):
+        day = now.date() + timedelta(days=day_words[-1] == "mai")
+    else:
+        explicit = explicit_calendar_query(command["day"], now)
+        day = explicit.window.start.date() if explicit and explicit.window else None
     default_part = day_words[0] if day_words[0] in {"sáng", "chiều", "tối"} else None
     choice = ToolChoice(ToolName.ADD_APPOINTMENT, 1.0, name=title, appointment_date=day)
     return _with_hours(choice, command["hours"], default_part=default_part)

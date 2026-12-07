@@ -174,6 +174,7 @@ def plan_schedule(
     spread: bool = False,
     max_block_minutes: int | None = None,
     existing_load: Mapping[date, int] | None = None,
+    task_order: Sequence[UUID] = (),
 ) -> PlanResult:
     """Place each task (all its units), in order, into the free time that is left.
 
@@ -181,6 +182,10 @@ def plan_schedule(
     its units cannot be placed, none are, and a warning is added.
     existing_load (FR-10c): approved work minutes per local day, counted when spreading.
     """
+    if task_order:
+        # Leave as much time as possible for the rest of the draft.
+        spread = False
+        productive_hours = frozenset()
     gaps = sorted(free, key=lambda g: g.start)
     slots: list[PlannedSlot] = []
     warnings: list[ScheduleWarning] = []
@@ -191,13 +196,24 @@ def plan_schedule(
     )
 
     ordered = order_units(units)
+    if task_order:
+        positions = {task_id: index for index, task_id in enumerate(task_order)}
+        ordered.sort(key=lambda unit: positions.get(unit.task_id, len(positions)))
     if spread:
         ordered = interleave_projects(ordered, hours.time_zone)
+    earliest = now
+    blocked = False
     for task_id, task_units in groupby(ordered, key=lambda u: u.task_id):
         task_units = list(task_units)
         deadline = task_units[0].deadline
+        if blocked:
+            warnings.append(
+                ScheduleWarning(WarningType.PREVIOUS_TASK_UNSCHEDULED, task_id)
+            )
+            continue
         if deadline <= now:
             warnings.append(ScheduleWarning(WarningType.OVERDUE, task_id))
+            blocked = bool(task_order)
             continue
 
         task_state = state.copy() if state else None
@@ -206,7 +222,7 @@ def plan_schedule(
             gaps,
             hours,
             productive_hours,
-            now=now,
+            now=earliest,
             round_minutes=round_minutes,
             min_chunk_minutes=min_chunk_minutes,
             max_block_minutes=max_block_minutes,
@@ -252,13 +268,18 @@ def plan_schedule(
                     WarningType.NOT_ENOUGH_TIME,
                     task_id,
                     needed_minutes=sum(u.minutes for u in task_units),
-                    free_minutes=free_minutes_before(gaps, deadline),
+                    free_minutes=free_minutes_before(after(gaps, earliest), deadline),
                 )
             )
+            blocked = bool(task_order)
             continue
         slots += task_slots
         gaps = gaps_left
         state = task_state  # keep the load only when the task was kept
+        if task_order:
+            blocked = not complete
+            if task_slots:
+                earliest = task_slots[-1].end
 
     return PlanResult(
         slots=tuple(sorted(slots, key=lambda s: s.start)), warnings=tuple(warnings)

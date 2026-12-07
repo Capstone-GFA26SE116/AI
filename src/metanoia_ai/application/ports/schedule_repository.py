@@ -104,6 +104,10 @@ class ScheduleRepository(Protocol):
         """All writes inside (also the quota ones) run in one DB transaction."""
         ...
 
+    async def matches_applied_draft(
+        self, user_id: UUID, task_ids: tuple[UUID, ...]
+    ) -> bool: ...
+
     async def get_planning_data(
         self, user_id: UUID, window_start: datetime, window_end: datetime
     ) -> PlanningData:

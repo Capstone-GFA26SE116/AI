@@ -98,6 +98,7 @@ class WarningType(StrEnum):
     DAY_OVERLOADED = "day_overloaded"  # FR-10d: more work than the user usually does
     # FR-10e: due after the proposal window; the rest is placed by a later "Schedule"
     BEYOND_WINDOW = "beyond_window"
+    PREVIOUS_TASK_UNSCHEDULED = "previous_task_unscheduled"
 
 
 class Placement(StrEnum):

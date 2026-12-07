@@ -248,7 +248,8 @@ ADD_TASK = text("""
 MARK_MESSAGE_APPLIED = text("""
     UPDATE "ChatMessage" m
     SET "ProposalJson" = jsonb_set(
-        m."ProposalJson", '{applied_at}', to_jsonb(clock_timestamp())
+        jsonb_set(m."ProposalJson", '{applied_at}', to_jsonb(clock_timestamp())),
+        '{applied_task_ids}', CAST(CAST(:task_ids AS text) AS jsonb)
     )
     FROM "ChatConversation" cv
     JOIN "Project" p ON p."Id" = cv."ProjectId"
@@ -697,13 +698,18 @@ class SqlProjectChatRepository:
         return task_id
 
     async def mark_applied(
-        self, user_id: UUID, conversation_id: UUID, message_id: UUID
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        task_ids: tuple[UUID, ...] = (),
     ) -> None:
         params = {
             "conversation_id": conversation_id,
             "user_id": user_id,
             "message_id": message_id,
         }
+        params["task_ids"] = json.dumps([str(task_id) for task_id in task_ids])
         result = await self.session.execute(MARK_MESSAGE_APPLIED, params)
         if result.scalar_one_or_none() is None:
             raise NotOwnedError(str(message_id))

@@ -2,7 +2,7 @@
 
 ## Điểm vào
 
-Gọi `GET /profile/work-profile?days=90` qua AI client hiện có khi mở trang **Cách tôi làm việc**. Ví dụ JSON ở phần dưới mô tả các trường API nền. Phần **Nâng cấp Work Profile** mô tả các trường mới. Dùng access token của phiên hiện tại trong header `Authorization: Bearer <token>`.
+Gọi `GET /profile/work-profile?days=90` qua AI client hiện có khi mở trang **Cách tôi làm việc**. Ví dụ bên dưới dùng hợp đồng API Work Profile hiện tại. Dùng access token của phiên hiện tại trong header `Authorization: Bearer <token>`.
 
 - `days` nhận `30` hoặc `90`, mặc định `90`. Khoảng thống kê bắt đầu lúc 00:00 theo múi giờ người dùng và kết thúc tại thời điểm request.
 - `domain_id` là UUID tùy chọn. API luôn trả danh sách `domains` để FE dựng bộ lọc và tự chọn thẻ thời lượng cần hiển thị. Tham số này thu hẹp `periods_by_domain` và `latest_update`. UUID không khớp loại việc trả map rỗng và cập nhật `null`.
@@ -23,7 +23,7 @@ Gọi `GET /profile/work-profile?days=90` qua AI client hiện có khi mở tran
 
 ## Ví dụ cấu trúc JSON
 
-Ví dụ minh họa của tài khoản có một loại việc.
+Ví dụ minh họa với `days=90&domain_id=00000000-0000-4000-8000-000000000001`.
 
 ```json
 {
@@ -51,7 +51,13 @@ Ví dụ minh họa của tài khoản có một loại việc.
     "learning_samples": 8,
     "duration_samples": 6,
     "median_estimated_minutes": 60,
-    "median_actual_minutes": 85
+    "median_actual_minutes": 85,
+    "median_duration_delta_minutes": 25,
+    "scheduling_example": {
+      "estimate_minutes": 60,
+      "work_minutes": 87,
+      "source": "learned"
+    }
   }],
   "periods_by_domain": {
     "00000000-0000-4000-8000-000000000001": [
@@ -61,6 +67,19 @@ Ví dụ minh họa của tài khoản có một loại việc.
     ]
   },
   "minimum_period_samples": 5,
+  "daily_rhythm": {
+    "first_start": "09:00",
+    "last_end": "16:30",
+    "sample_days": 12,
+    "minimum_days": 5
+  },
+  "recent_duration_examples": [{
+    "task_id": "00000000-0000-4000-8000-000000000002",
+    "task_title": "Thiết kế banner",
+    "learned_at": "2026-12-10T14:30:00+07:00",
+    "estimated_minutes": 60,
+    "actual_minutes": 120
+  }],
   "latest_update": {
     "task_id": "00000000-0000-4000-8000-000000000002",
     "task_title": "Thiết kế banner",
@@ -70,7 +89,13 @@ Ví dụ minh họa của tài khoản có một loại việc.
     "estimated_minutes": 60,
     "actual_minutes": 120,
     "previous_k": 1.30,
-    "current_k": 1.44
+    "current_k": 1.44,
+    "scheduling_impact": {
+      "estimate_minutes": 60,
+      "previous_work_minutes": 78,
+      "current_work_minutes": 87,
+      "applies_to_schedule": true
+    }
   }
 }
 ```
@@ -85,13 +110,13 @@ Ví dụ minh họa của tài khoản có một loại việc.
 
 ## Nâng cấp Work Profile
 
-Trang web tại `/work-profile`. Dùng query `days=30|90` và `domain_id=<uuid>`. Khi chưa chọn loại việc, dùng loại có dữ liệu thời lượng hoặc phiên đã ghi nhận nếu có, rồi cập nhật URL để người dùng chia sẻ được đúng góc nhìn.
+Đường dẫn web đề xuất là `/work-profile`. Dùng query `days=30|90` và `domain_id=<uuid>`. Khi chưa chọn loại việc, dùng loại có dữ liệu thời lượng hoặc phiên đã ghi nhận nếu có, rồi cập nhật URL để người dùng chia sẻ được đúng góc nhìn.
 
 | Khu vực | Trường bổ sung | Hiển thị |
 |---|---|---|
 | METANOIA sẽ dành bao lâu? | `domains[].scheduling_example` gồm `estimate_minutes`, `work_minutes`, `source` | Ví dụ của một task mới, trước khi chia/làm tròn khung và cộng thời gian nghỉ. `learned`: đang áp dụng K đã học. `default`: dùng K mặc định. `reference_only`: Free dùng ước tính của người dùng. `unavailable`: chưa có gói hiệu lực, phút trả null. |
 | Mức lệch điển hình | `domains[].median_duration_delta_minutes` | Số dương là thêm thời gian, số âm là ít hơn. Đây là trung vị của chênh lệch trên từng cặp. |
-| Công việc gần đây | `recent_duration_examples[]` | Tối đa ba cặp theo loại đã chọn. Mỗi cặp có `task_id`, `task_title`, `learned_at`, `estimated_minutes`, `actual_minutes`. Khi có tên, người dùng có thể mở chi tiết qua API Backend `GET /api/tasks/{taskId}`. Tên null thì dùng nhãn chung. |
+| Công việc gần đây | `recent_duration_examples[]` | Tối đa ba cặp theo loại đã chọn. Nếu request chưa truyền `domain_id`, API trả danh sách này rỗng. Mỗi cặp có `task_id`, `task_title`, `learned_at`, `estimated_minutes`, `actual_minutes`. Khi có tên, người dùng có thể mở chi tiết qua API Backend `GET /api/tasks/{taskId}`. Tên null thì dùng nhãn chung. |
 | Nhịp làm việc | `daily_rhythm` gồm `first_start`, `last_end`, `sample_days`, `minimum_days` | Giờ theo múi giờ người dùng, tính từ các ngày đã kết thúc và trên toàn bộ công việc cá nhân. Dưới ngưỡng 5 ngày, giờ trả null và UI hiện chưa đủ dữ liệu. |
 | Cập nhật gần nhất | `latest_update.scheduling_impact` gồm `estimate_minutes`, `previous_work_minutes`, `current_work_minutes`, `applies_to_schedule` | Hiện ví dụ trước/sau cùng ước tính, tách khỏi số phút của task nguồn. Gắn nhãn tham khảo nếu gói không áp dụng K. |
 

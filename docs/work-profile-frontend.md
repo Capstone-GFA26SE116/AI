@@ -1,0 +1,84 @@
+# Work Profile — Bàn giao cho Frontend
+
+## Điểm vào
+
+Gọi `GET /profile/work-profile?days=90` qua AI client hiện có khi mở trang **Cách tôi làm việc**. Dùng access token của phiên hiện tại trong header `Authorization: Bearer <token>`.
+
+- `days` nhận `30` hoặc `90`, mặc định `90`. Khoảng thống kê bắt đầu lúc 00:00 theo múi giờ người dùng và kết thúc tại thời điểm request.
+- `domain_id` là UUID tùy chọn. API luôn trả danh sách `domains` để FE dựng bộ lọc và tự chọn thẻ thời lượng cần hiển thị. Tham số này thu hẹp `periods_by_domain` và `latest_update`. UUID không khớp loại việc trả map rỗng và cập nhật `null`.
+- Có thể mở sẵn một loại việc qua query trên đường dẫn UI do FE chọn. Dùng cùng UUID để gọi API.
+
+## Ánh xạ dữ liệu lên UI
+
+| Khu vực | Trường API | Cách hiển thị |
+|---|---|---|
+| Thời lượng theo loại việc | `domains[]` gồm `domain_id`, `name`, `median_estimated_minutes`, `median_actual_minutes`, `duration_samples`, `learning_samples`, `k` | Hai trung vị tính trên cùng tập việc học K trong kỳ. Cho phép số lẻ. Hiện số mẫu của kỳ cạnh trung vị. K là hệ số đã học hiện tại và `learning_samples` là tổng số mẫu đã học theo loại việc. Free dùng K làm thông tin hồ sơ. |
+| Thói quen theo buổi | `periods_by_domain[domainId][]` gồm `period`, `sessions`, `successful_sessions` | Hiện dạng **5/6 phiên đạt tiêu chí**. Nếu số phiên dưới `minimum_period_samples`, hiện **Chưa đủ dữ liệu**. Sáng 06:00–12:00, chiều 12:00–18:00, tối/đêm 18:00–06:00 theo giờ bắt đầu phiên. |
+| Thiết lập lịch | `settings`, `breaks`, `productive_hours` | `settings` có múi giờ, giờ bắt đầu/kết thúc, cờ làm cuối tuần và số phút đệm sau việc. `breaks` là giờ nghỉ trong cấu hình xếp lịch. `productive_hours.blocks` là lựa chọn lúc onboarding. `top_hours` và `hours` lấy từ hồ sơ giờ hiệu quả hiện tại. |
+| Cập nhật gần nhất | `latest_update` | Hiện công việc, thời lượng và thời điểm cập nhật. K trước/sau nằm trong chi tiết. Lần cập nhật có thể nằm ngoài khoảng đang xem. Nếu `task_title` là `null`, hiện tên loại việc và bỏ liên kết task. |
+
+**Nhãn nguồn.** `productive_hours.hours[].source` nhận `onboarding` hoặc `learned`. Điểm theo giờ là chuỗi thập phân trong JSON. K và trung vị là số. Dùng nhãn **Bạn đã thiết lập** cho lựa chọn onboarding, **Học từ lịch sử** cho điểm `learned` và **Quan sát từ lịch sử** cho thống kê theo buổi. Bộ xếp lịch hiện dùng điểm theo giờ chung. Thống kê theo buổi của từng loại việc dành cho trang hồ sơ.
+
+**Giải thích số liệu.** Số phiên đạt dựa trên quy tắc FR-18 của hệ thống. Phiên có xác nhận, thuộc việc linh hoạt và đã kết thúc được tính vào mẫu. Phiên đạt khi kết thúc với lý do **Completed**, hoặc **Other** và đủ thời lượng tối thiểu theo cấu hình. Thống kê thời lượng lấy từ các cập nhật K đã ghi, dùng thời điểm cập nhật làm mốc cửa sổ.
+
+## Ví dụ cấu trúc JSON
+
+Ví dụ minh họa của tài khoản có một loại việc.
+
+```json
+{
+  "days": 90,
+  "since": "2026-09-12T00:00:00+07:00",
+  "until": "2026-12-10T16:00:00+07:00",
+  "settings": {
+    "time_zone": "Asia/Ho_Chi_Minh",
+    "workday_start": "08:00:00",
+    "workday_end": "18:00:00",
+    "works_on_weekend": false,
+    "buffer_minutes": 15
+  },
+  "breaks": [{"start": "12:00:00", "end": "13:00:00"}],
+  "productive_hours": {
+    "onboarded": true,
+    "blocks": ["afternoon"],
+    "hours": [{"hour": 14, "score": "0.80", "prior": "0.75", "source": "learned"}],
+    "top_hours": [14]
+  },
+  "domains": [{
+    "domain_id": "00000000-0000-4000-8000-000000000001",
+    "name": "Design",
+    "k": 1.44,
+    "learning_samples": 8,
+    "duration_samples": 6,
+    "median_estimated_minutes": 60,
+    "median_actual_minutes": 85
+  }],
+  "periods_by_domain": {
+    "00000000-0000-4000-8000-000000000001": [
+      {"period": "morning", "sessions": 3, "successful_sessions": 1},
+      {"period": "afternoon", "sessions": 6, "successful_sessions": 5},
+      {"period": "night", "sessions": 0, "successful_sessions": 0}
+    ]
+  },
+  "minimum_period_samples": 5,
+  "latest_update": {
+    "task_id": "00000000-0000-4000-8000-000000000002",
+    "task_title": "Thiết kế banner",
+    "domain_id": "00000000-0000-4000-8000-000000000001",
+    "domain_name": "Design",
+    "learned_at": "2026-12-10T14:30:00+07:00",
+    "estimated_minutes": 60,
+    "actual_minutes": 120,
+    "previous_k": 1.30,
+    "current_k": 1.44
+  }
+}
+```
+
+## Trạng thái cần xử lý
+
+- **Tài khoản mới:** `k` và trung vị là `null`, số mẫu bằng 0, `latest_update` có thể là `null`. Giờ làm vẫn dùng được. Khi `productive_hours.onboarded` là `false`, hiển thị lời mời chọn giờ ưa thích trong Settings.
+- **401:** Theo luồng refresh token hoặc đăng nhập lại của app.
+- **404:** Hiện thông báo không tìm thấy hồ sơ.
+- **422:** Kiểm tra tham số `days` hoặc UUID của loại việc.
+- **Lỗi mạng:** Giữ UI ở trạng thái lỗi với nút tải lại. Sau khi xác nhận thời gian làm việc và luồng hoàn thành thành công, tải mới Work Profile.

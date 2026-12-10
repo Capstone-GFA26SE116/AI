@@ -61,6 +61,7 @@ from metanoia_ai.application.use_cases.get_daily_briefing import (
 from metanoia_ai.application.use_cases.get_productive_hours import GetProductiveHours
 from metanoia_ai.application.use_cases.get_project_chat import GetProjectChat
 from metanoia_ai.application.use_cases.get_task_chat import GetTaskChat
+from metanoia_ai.application.use_cases.get_work_profile import GetWorkProfile
 from metanoia_ai.application.use_cases.group_chat import GroupChat
 from metanoia_ai.application.use_cases.import_excel_plan import ImportExcelPlan
 from metanoia_ai.application.use_cases.import_projects import ImportProjects
@@ -146,6 +147,9 @@ from metanoia_ai.infrastructure.db.reshuffle_repository import SqlReshuffleRepos
 from metanoia_ai.infrastructure.db.schedule_repository import SqlScheduleRepository
 from metanoia_ai.infrastructure.db.similar_task_repository import (
     SqlSimilarTaskRepository,
+)
+from metanoia_ai.infrastructure.db.work_profile_repository import (
+    SqlWorkProfileRepository,
 )
 from metanoia_ai.infrastructure.files.excel_plan import read_plan
 from metanoia_ai.infrastructure.llm.fallback_client import FallbackLLMClient
@@ -768,6 +772,20 @@ def get_get_productive_hours(
     return GetProductiveHours(
         SqlProductiveHoursRepository(session),
         top_count=settings.schedule_top_productive_hours,
+    )
+
+
+def get_work_profile_use_case(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    productive_hours: Annotated[GetProductiveHours, Depends(get_get_productive_hours)],
+) -> GetWorkProfile:
+    return GetWorkProfile(
+        SqlWorkProfileRepository(session),
+        productive_hours,
+        now=lambda: datetime.now(UTC),
+        breaks=settings.lunch_breaks(),
+        min_session_minutes=settings.productive_min_session_minutes,
     )
 
 

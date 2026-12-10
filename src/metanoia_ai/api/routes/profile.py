@@ -3,14 +3,22 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from metanoia_ai.api.auth import get_current_user_id
-from metanoia_ai.api.deps import get_get_productive_hours, get_set_onboarding_hours
+from metanoia_ai.api.deps import (
+    get_get_productive_hours,
+    get_set_onboarding_hours,
+    get_work_profile_use_case,
+)
 from metanoia_ai.application.use_cases.get_productive_hours import (
     GetProductiveHours,
     ProductiveHoursView,
+)
+from metanoia_ai.application.use_cases.get_work_profile import (
+    GetWorkProfile,
+    WorkProfile,
 )
 from metanoia_ai.application.use_cases.recompute_productive_hours import (
     UserNotFoundError,
@@ -88,5 +96,21 @@ async def get_productive_hours(
     """Current scores. No rows yet → `hours: []`; no answer yet → `onboarded: false`."""
     try:
         return to_response(await use_case.execute(user_id))
+    except UserNotFoundError as error:
+        raise user_not_found() from error
+
+
+@router.get("/work-profile")
+async def get_work_profile(
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    use_case: Annotated[GetWorkProfile, Depends(get_work_profile_use_case)],
+    days: Annotated[int, Query(ge=30, le=90)] = 90,
+    domain_id: UUID | None = None,
+) -> WorkProfile:
+    """Personal work habits and current scheduling settings."""
+    if days not in (30, 90):
+        raise HTTPException(status_code=422, detail="days must be 30 or 90")
+    try:
+        return await use_case.execute(user_id, days, domain_id)
     except UserNotFoundError as error:
         raise user_not_found() from error

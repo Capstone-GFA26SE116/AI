@@ -783,9 +783,11 @@ def get_work_profile_use_case(
     return GetWorkProfile(
         SqlWorkProfileRepository(session),
         productive_hours,
+        SqlQuotaRepository(session),
         now=lambda: datetime.now(UTC),
         breaks=settings.lunch_breaks(),
         min_session_minutes=settings.productive_min_session_minutes,
+        initial_k=Decimal(str(settings.kbias_initial)),
     )
 
 

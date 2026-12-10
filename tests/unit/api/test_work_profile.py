@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -7,13 +8,19 @@ from fastapi.testclient import TestClient
 
 from metanoia_ai.api.deps import get_work_profile_use_case
 from metanoia_ai.api.main import app
+from metanoia_ai.application.ports.quota_repository import QuotaRepository, Subscription
 from metanoia_ai.application.ports.work_profile_repository import WorkProfileRepository
 from metanoia_ai.application.use_cases.get_productive_hours import GetProductiveHours
 from metanoia_ai.application.use_cases.get_work_profile import GetWorkProfile
 from metanoia_ai.config import get_settings
-from metanoia_ai.domain.models import TaskType
+from metanoia_ai.domain.models import TaskType, TimeRange
 from metanoia_ai.domain.productive_hours import FocusSample, StopReason
-from metanoia_ai.domain.work_profile import LearningUpdate, WorkDomain, WorkSettings
+from metanoia_ai.domain.work_profile import (
+    DurationExample,
+    LearningUpdate,
+    WorkDomain,
+    WorkSettings,
+)
 from tests.unit.api.test_auth import USER_ID, make_settings, make_token
 from tests.unit.application.fakes import FakeProductiveHoursRepository
 
@@ -35,6 +42,10 @@ def repo():
     )
     repo.sessions.return_value = []
     repo.latest_update.return_value = None
+    repo.recent_durations.return_value = ()
+    repo.rhythm_intervals.return_value = ()
+    repo.quota = AsyncMock(spec=QuotaRepository)
+    repo.quota.get_subscription.return_value = Subscription(uuid4(), 99, 30, 0)
     return repo
 
 
@@ -45,9 +56,11 @@ def client(repo):
     use_case = GetWorkProfile(
         repo,
         GetProductiveHours(productive, top_count=3),
+        repo.quota,
         now=lambda: NOW,
         breaks=(),
         min_session_minutes=25,
+        initial_k=Decimal("1.3"),
     )
     app.dependency_overrides[get_settings] = make_settings
     app.dependency_overrides[get_work_profile_use_case] = lambda: use_case
@@ -91,6 +104,13 @@ def test_profile_formats_local_periods_and_uses_authenticated_owner(client, repo
         ],
     }
     assert body["latest_update"]["current_k"] == 1.44
+    assert body["domains"][0]["scheduling_example"]["work_minutes"] == 87
+    assert body["latest_update"]["scheduling_impact"] == {
+        "estimate_minutes": 60,
+        "previous_work_minutes": 78,
+        "current_work_minutes": 87,
+        "applies_to_schedule": True,
+    }
     for method in (repo.settings, repo.domains, repo.sessions, repo.latest_update):
         assert method.await_args.args[0] == USER_ID
     assert repo.sessions.await_args.args[-1] == DESIGN
@@ -125,3 +145,63 @@ def test_rejects_invalid_query_and_missing_token(client, repo):
         == 422
     )
     repo.settings.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("price", "minutes", "source"),
+    [(0, 60, "reference_only"), (99, 78, "default"), (None, None, "unavailable")],
+)
+def test_schedule_example_respects_plan(client, repo, price, minutes, source):
+    repo.quota.get_subscription.return_value = (
+        None if price is None else Subscription(uuid4(), price, 30, 0)
+    )
+    response = client.get(URL, headers=auth())
+    assert response.status_code == 200
+    assert response.json()["domains"][1]["scheduling_example"] == {
+        "estimate_minutes": 60,
+        "work_minutes": minutes,
+        "source": source,
+    }
+
+
+def test_recent_examples_and_rhythm_use_distinct_filters(client, repo):
+    task_id = uuid4()
+    repo.recent_durations.return_value = (
+        DurationExample(task_id, "Banner", NOW, 60, 85),
+    )
+    repo.rhythm_intervals.return_value = tuple(
+        TimeRange(start, start + timedelta(hours=7, minutes=30))
+        for start in (datetime(2026, 12, day, 2, tzinfo=UTC) for day in range(5, 11))
+    )
+    response = client.get(URL, params={"domain_id": str(DESIGN)}, headers=auth())
+    body = response.json()
+    assert body["recent_duration_examples"][0]["task_id"] == str(task_id)
+    assert body["daily_rhythm"] == {
+        "first_start": "09:00",
+        "last_end": "16:30",
+        "sample_days": 5,
+        "minimum_days": 5,
+    }
+    assert repo.recent_durations.await_args.args[-1] == DESIGN
+
+
+def test_rhythm_splits_a_session_at_local_midnight():
+    from zoneinfo import ZoneInfo
+
+    from metanoia_ai.domain.work_profile import daily_rhythm
+
+    zone = ZoneInfo("Asia/Ho_Chi_Minh")
+    start = datetime(2026, 12, 9, 23, tzinfo=zone)
+    end = datetime(2026, 12, 10, 1, tzinfo=zone)
+    rhythm = daily_rhythm(
+        [TimeRange(start, end)],
+        datetime(2026, 12, 9, tzinfo=zone),
+        datetime(2026, 12, 11, tzinfo=zone),
+        zone,
+        2,
+    )
+    assert (rhythm.first_start, rhythm.last_end, rhythm.sample_days) == (
+        "11:30",
+        "12:30",
+        2,
+    )

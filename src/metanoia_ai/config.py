@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     jwt_audience: str
     jwt_leeway_seconds: int = Field(default=300, ge=0)
 
+    # Optional for legacy deployments; batch import requires its own signing key.
+    import_draft_signing_key: SecretStr | None = None
+    import_draft_ttl_minutes: int = Field(default=30, ge=1, le=120)
+
     # The DB only accepts alpha in (0, 0.30] (KBiasUpdateLog_Alpha_check).
     kbias_alpha: float = Field(default=DEFAULT_ALPHA, gt=0, le=0.30)
     kbias_initial: float = Field(default=INITIAL_K_BIAS, ge=K_MIN, le=K_MAX)

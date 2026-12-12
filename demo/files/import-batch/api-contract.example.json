@@ -1,0 +1,905 @@
+{
+  "fixture_notice": "Fake repositories and fake signing key. Not usable against a live service. Never replace the server review with this fixture.",
+  "routes": {
+    "preview": "POST /projects/import/plan/preview",
+    "resolve": "POST /projects/import/plan/resolve",
+    "confirm": "POST /projects/import/plan"
+  },
+  "preview_response": {
+    "draft": {
+      "batch_id": "9e2fc7dc-0246-43fc-a221-05bc36636117",
+      "revision": 1,
+      "expires_at": "2026-12-14T01:30:00Z",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "server_now": "2026-12-14T01:00:00Z",
+      "files": [
+        {
+          "file_id": "e584bcb1687e8f91251ba50d-0",
+          "filename": "A.xlsx",
+          "content_hash": "e584bcb1687e8f91251ba50de261b1d7490434a2c43c0d5ab94be24c9609a4e7",
+          "rows": [
+            {
+              "ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+              "kind": "project",
+              "source": {
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "filename": "A.xlsx",
+                "sheet": "Project",
+                "row_number": 2,
+                "column": null
+              },
+              "values": {
+                "name": "A",
+                "description": "Test",
+                "start_date": "2026-12-01",
+                "deadline": "2026-12-15"
+              },
+              "original": {
+                "name": "A",
+                "description": "Test",
+                "start_date": "2026-12-01",
+                "deadline": "2026-12-15"
+              },
+              "selected": true,
+              "unscheduled": false,
+              "convert_to_flexible": false,
+              "cells": {
+                "name": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 2,
+                  "column": "B"
+                },
+                "description": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 3,
+                  "column": "B"
+                },
+                "start_date": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 4,
+                  "column": "B"
+                },
+                "deadline": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 5,
+                  "column": "B"
+                }
+              }
+            },
+            {
+              "ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+              "kind": "task",
+              "source": {
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "filename": "A.xlsx",
+                "sheet": "Tasks",
+                "row_number": 2,
+                "column": null
+              },
+              "values": {
+                "task_id": "T01",
+                "milestone": "M1",
+                "name": "Code",
+                "domain": "Coding",
+                "duration_hours": "2",
+                "deadline": "2026-12-15"
+              },
+              "original": {
+                "task_id": "T01",
+                "milestone": "M1",
+                "name": "Code",
+                "domain": "Coding",
+                "duration_hours": "2",
+                "deadline": "2026-12-15"
+              },
+              "selected": true,
+              "unscheduled": false,
+              "convert_to_flexible": false,
+              "cells": {
+                "task_id": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "A"
+                },
+                "milestone": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "B"
+                },
+                "name": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "C"
+                },
+                "domain": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "D"
+                },
+                "duration_hours": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "E"
+                },
+                "deadline": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "F"
+                }
+              }
+            }
+          ],
+          "error": null,
+          "selected": true,
+          "create_new": false
+        }
+      ],
+      "domains": [
+        "Coding"
+      ],
+      "projects_left": 10,
+      "issues": [],
+      "conflicts": [],
+      "changes": [],
+      "context_version": null,
+      "resolved": false,
+      "existing_intervals": [],
+      "calendar_context": {},
+      "summary": {
+        "selected_projects": 1,
+        "selected_tasks": 1,
+        "selected_slots": 0
+      },
+      "normalized_projects": [
+        {
+          "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+          "start_date": "2026-12-01",
+          "deadline": "2026-12-15"
+        }
+      ],
+      "normalized_tasks": [
+        {
+          "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+          "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+          "effective_deadline": "2026-12-15T23:59:00+07:00",
+          "milestone_deadline": "2026-12-15",
+          "release": "2026-12-14T01:00:00+00:00",
+          "estimated_minutes": "120",
+          "overdue": "false"
+        }
+      ],
+      "capabilities": {
+        "tasks_only_confirm": true,
+        "scheduled_confirm": true,
+        "safe_confirm_replay": false,
+        "durable_resume": false
+      }
+    },
+    "token": "22a6138039a825154769e5d31794f689f3c09afe995b4570bc56749b85d1036b"
+  },
+  "resolve_request": {
+    "review": {
+      "draft": {
+        "batch_id": "9e2fc7dc-0246-43fc-a221-05bc36636117",
+        "revision": 1,
+        "expires_at": "2026-12-14T01:30:00Z",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "server_now": "2026-12-14T01:00:00Z",
+        "files": [
+          {
+            "file_id": "e584bcb1687e8f91251ba50d-0",
+            "filename": "A.xlsx",
+            "content_hash": "e584bcb1687e8f91251ba50de261b1d7490434a2c43c0d5ab94be24c9609a4e7",
+            "rows": [
+              {
+                "ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+                "kind": "project",
+                "source": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 2,
+                  "column": null
+                },
+                "values": {
+                  "name": "A",
+                  "description": "Test",
+                  "start_date": "2026-12-01",
+                  "deadline": "2026-12-15"
+                },
+                "original": {
+                  "name": "A",
+                  "description": "Test",
+                  "start_date": "2026-12-01",
+                  "deadline": "2026-12-15"
+                },
+                "selected": true,
+                "unscheduled": false,
+                "convert_to_flexible": false,
+                "cells": {
+                  "name": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 2,
+                    "column": "B"
+                  },
+                  "description": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 3,
+                    "column": "B"
+                  },
+                  "start_date": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 4,
+                    "column": "B"
+                  },
+                  "deadline": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 5,
+                    "column": "B"
+                  }
+                }
+              },
+              {
+                "ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+                "kind": "task",
+                "source": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": null
+                },
+                "values": {
+                  "task_id": "T01",
+                  "milestone": "M1",
+                  "name": "Code",
+                  "domain": "Coding",
+                  "duration_hours": "2",
+                  "deadline": "2026-12-15"
+                },
+                "original": {
+                  "task_id": "T01",
+                  "milestone": "M1",
+                  "name": "Code",
+                  "domain": "Coding",
+                  "duration_hours": "2",
+                  "deadline": "2026-12-15"
+                },
+                "selected": true,
+                "unscheduled": false,
+                "convert_to_flexible": false,
+                "cells": {
+                  "task_id": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "A"
+                  },
+                  "milestone": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "B"
+                  },
+                  "name": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "C"
+                  },
+                  "domain": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "D"
+                  },
+                  "duration_hours": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "E"
+                  },
+                  "deadline": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "F"
+                  }
+                }
+              }
+            ],
+            "error": null,
+            "selected": true,
+            "create_new": false
+          }
+        ],
+        "domains": [
+          "Coding"
+        ],
+        "projects_left": 10,
+        "issues": [],
+        "conflicts": [],
+        "changes": [],
+        "context_version": null,
+        "resolved": false,
+        "existing_intervals": [],
+        "calendar_context": {},
+        "summary": {
+          "selected_projects": 1,
+          "selected_tasks": 1,
+          "selected_slots": 0
+        },
+        "normalized_projects": [
+          {
+            "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+            "start_date": "2026-12-01",
+            "deadline": "2026-12-15"
+          }
+        ],
+        "normalized_tasks": [
+          {
+            "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+            "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+            "effective_deadline": "2026-12-15T23:59:00+07:00",
+            "milestone_deadline": "2026-12-15",
+            "release": "2026-12-14T01:00:00+00:00",
+            "estimated_minutes": "120",
+            "overdue": "false"
+          }
+        ],
+        "capabilities": {
+          "tasks_only_confirm": true,
+          "scheduled_confirm": true,
+          "safe_confirm_replay": false,
+          "durable_resume": false
+        }
+      },
+      "token": "22a6138039a825154769e5d31794f689f3c09afe995b4570bc56749b85d1036b"
+    },
+    "edits": [],
+    "fill_missing": true
+  },
+  "resolve_response": {
+    "draft": {
+      "batch_id": "9e2fc7dc-0246-43fc-a221-05bc36636117",
+      "revision": 2,
+      "expires_at": "2026-12-14T01:30:00Z",
+      "timezone": "Asia/Ho_Chi_Minh",
+      "server_now": "2026-12-14T01:00:00Z",
+      "files": [
+        {
+          "file_id": "e584bcb1687e8f91251ba50d-0",
+          "filename": "A.xlsx",
+          "content_hash": "e584bcb1687e8f91251ba50de261b1d7490434a2c43c0d5ab94be24c9609a4e7",
+          "rows": [
+            {
+              "ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+              "kind": "project",
+              "source": {
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "filename": "A.xlsx",
+                "sheet": "Project",
+                "row_number": 2,
+                "column": null
+              },
+              "values": {
+                "name": "A",
+                "description": "Test",
+                "start_date": "2026-12-01",
+                "deadline": "2026-12-15"
+              },
+              "original": {
+                "name": "A",
+                "description": "Test",
+                "start_date": "2026-12-01",
+                "deadline": "2026-12-15"
+              },
+              "selected": true,
+              "unscheduled": false,
+              "convert_to_flexible": false,
+              "cells": {
+                "name": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 2,
+                  "column": "B"
+                },
+                "description": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 3,
+                  "column": "B"
+                },
+                "start_date": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 4,
+                  "column": "B"
+                },
+                "deadline": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 5,
+                  "column": "B"
+                }
+              }
+            },
+            {
+              "ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+              "kind": "task",
+              "source": {
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "filename": "A.xlsx",
+                "sheet": "Tasks",
+                "row_number": 2,
+                "column": null
+              },
+              "values": {
+                "task_id": "T01",
+                "milestone": "M1",
+                "name": "Code",
+                "domain": "Coding",
+                "duration_hours": "2",
+                "deadline": "2026-12-15"
+              },
+              "original": {
+                "task_id": "T01",
+                "milestone": "M1",
+                "name": "Code",
+                "domain": "Coding",
+                "duration_hours": "2",
+                "deadline": "2026-12-15"
+              },
+              "selected": true,
+              "unscheduled": false,
+              "convert_to_flexible": false,
+              "cells": {
+                "task_id": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "A"
+                },
+                "milestone": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "B"
+                },
+                "name": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "C"
+                },
+                "domain": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "D"
+                },
+                "duration_hours": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "E"
+                },
+                "deadline": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": "F"
+                }
+              }
+            }
+          ],
+          "error": null,
+          "selected": true,
+          "create_new": false
+        }
+      ],
+      "domains": [
+        "Coding"
+      ],
+      "projects_left": 10,
+      "issues": [],
+      "conflicts": [],
+      "changes": [
+        {
+          "id": "change:e584bcb1687e8f91251ba50d-0:Tasks:2",
+          "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+          "action": "ADD",
+          "original_slots": [],
+          "proposed_slots": [
+            {
+              "ref": "proposal:e584bcb1687e8f91251ba50d-0:Tasks:2:0",
+              "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+              "file_id": "e584bcb1687e8f91251ba50d-0",
+              "start": "2026-12-14T08:00:00+07:00",
+              "end": "2026-12-14T10:00:00+07:00",
+              "slot_type": "Flexible",
+              "source": {
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "filename": "A.xlsx",
+                "sheet": "Tasks",
+                "row_number": 2,
+                "column": null
+              },
+              "flags": []
+            }
+          ],
+          "reason_codes": [
+            "RESCHEDULE_FLEXIBLE"
+          ],
+          "estimated_minutes": 120,
+          "required_minutes": 120,
+          "allocated_minutes": 120,
+          "missing_minutes": 0
+        }
+      ],
+      "context_version": "b2c76619c936aa4802df46d88b11d16576823c0df04da8fdd0b3ec7c047af59e",
+      "resolved": true,
+      "existing_intervals": [],
+      "calendar_context": {
+        "day_start": "08:00:00",
+        "day_end": "17:00:00",
+        "works_on_weekend": "false",
+        "buffer_minutes": "0",
+        "search_end": "2026-12-21T01:00:00+00:00",
+        "breaks": "12:00:00-13:00:00"
+      },
+      "summary": {
+        "selected_projects": 1,
+        "selected_tasks": 1,
+        "selected_slots": 0,
+        "conflict_pairs": 0,
+        "required_minutes": 120,
+        "allocated_minutes": 120,
+        "missing_minutes": 0
+      },
+      "normalized_projects": [
+        {
+          "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+          "start_date": "2026-12-01",
+          "deadline": "2026-12-15"
+        }
+      ],
+      "normalized_tasks": [
+        {
+          "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+          "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+          "effective_deadline": "2026-12-15T23:59:00+07:00",
+          "milestone_deadline": "2026-12-15",
+          "release": "2026-12-14T01:00:00+00:00",
+          "estimated_minutes": "120",
+          "overdue": "false"
+        }
+      ],
+      "capabilities": {
+        "tasks_only_confirm": true,
+        "scheduled_confirm": true,
+        "safe_confirm_replay": false,
+        "durable_resume": false
+      }
+    },
+    "token": "02e0d478ec0ce1f4aba43364524b90e0bd45f9287ae9b8b6f44b3bbcbb9ea6b7"
+  },
+  "confirm_request": {
+    "review": {
+      "draft": {
+        "batch_id": "9e2fc7dc-0246-43fc-a221-05bc36636117",
+        "revision": 2,
+        "expires_at": "2026-12-14T01:30:00Z",
+        "timezone": "Asia/Ho_Chi_Minh",
+        "server_now": "2026-12-14T01:00:00Z",
+        "files": [
+          {
+            "file_id": "e584bcb1687e8f91251ba50d-0",
+            "filename": "A.xlsx",
+            "content_hash": "e584bcb1687e8f91251ba50de261b1d7490434a2c43c0d5ab94be24c9609a4e7",
+            "rows": [
+              {
+                "ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+                "kind": "project",
+                "source": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Project",
+                  "row_number": 2,
+                  "column": null
+                },
+                "values": {
+                  "name": "A",
+                  "description": "Test",
+                  "start_date": "2026-12-01",
+                  "deadline": "2026-12-15"
+                },
+                "original": {
+                  "name": "A",
+                  "description": "Test",
+                  "start_date": "2026-12-01",
+                  "deadline": "2026-12-15"
+                },
+                "selected": true,
+                "unscheduled": false,
+                "convert_to_flexible": false,
+                "cells": {
+                  "name": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 2,
+                    "column": "B"
+                  },
+                  "description": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 3,
+                    "column": "B"
+                  },
+                  "start_date": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 4,
+                    "column": "B"
+                  },
+                  "deadline": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Project",
+                    "row_number": 5,
+                    "column": "B"
+                  }
+                }
+              },
+              {
+                "ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+                "kind": "task",
+                "source": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": null
+                },
+                "values": {
+                  "task_id": "T01",
+                  "milestone": "M1",
+                  "name": "Code",
+                  "domain": "Coding",
+                  "duration_hours": "2",
+                  "deadline": "2026-12-15"
+                },
+                "original": {
+                  "task_id": "T01",
+                  "milestone": "M1",
+                  "name": "Code",
+                  "domain": "Coding",
+                  "duration_hours": "2",
+                  "deadline": "2026-12-15"
+                },
+                "selected": true,
+                "unscheduled": false,
+                "convert_to_flexible": false,
+                "cells": {
+                  "task_id": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "A"
+                  },
+                  "milestone": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "B"
+                  },
+                  "name": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "C"
+                  },
+                  "domain": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "D"
+                  },
+                  "duration_hours": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "E"
+                  },
+                  "deadline": {
+                    "file_id": "e584bcb1687e8f91251ba50d-0",
+                    "filename": "A.xlsx",
+                    "sheet": "Tasks",
+                    "row_number": 2,
+                    "column": "F"
+                  }
+                }
+              }
+            ],
+            "error": null,
+            "selected": true,
+            "create_new": false
+          }
+        ],
+        "domains": [
+          "Coding"
+        ],
+        "projects_left": 10,
+        "issues": [],
+        "conflicts": [],
+        "changes": [
+          {
+            "id": "change:e584bcb1687e8f91251ba50d-0:Tasks:2",
+            "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+            "action": "ADD",
+            "original_slots": [],
+            "proposed_slots": [
+              {
+                "ref": "proposal:e584bcb1687e8f91251ba50d-0:Tasks:2:0",
+                "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+                "file_id": "e584bcb1687e8f91251ba50d-0",
+                "start": "2026-12-14T08:00:00+07:00",
+                "end": "2026-12-14T10:00:00+07:00",
+                "slot_type": "Flexible",
+                "source": {
+                  "file_id": "e584bcb1687e8f91251ba50d-0",
+                  "filename": "A.xlsx",
+                  "sheet": "Tasks",
+                  "row_number": 2,
+                  "column": null
+                },
+                "flags": []
+              }
+            ],
+            "reason_codes": [
+              "RESCHEDULE_FLEXIBLE"
+            ],
+            "estimated_minutes": 120,
+            "required_minutes": 120,
+            "allocated_minutes": 120,
+            "missing_minutes": 0
+          }
+        ],
+        "context_version": "b2c76619c936aa4802df46d88b11d16576823c0df04da8fdd0b3ec7c047af59e",
+        "resolved": true,
+        "existing_intervals": [],
+        "calendar_context": {
+          "day_start": "08:00:00",
+          "day_end": "17:00:00",
+          "works_on_weekend": "false",
+          "buffer_minutes": "0",
+          "search_end": "2026-12-21T01:00:00+00:00",
+          "breaks": "12:00:00-13:00:00"
+        },
+        "summary": {
+          "selected_projects": 1,
+          "selected_tasks": 1,
+          "selected_slots": 0,
+          "conflict_pairs": 0,
+          "required_minutes": 120,
+          "allocated_minutes": 120,
+          "missing_minutes": 0
+        },
+        "normalized_projects": [
+          {
+            "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+            "start_date": "2026-12-01",
+            "deadline": "2026-12-15"
+          }
+        ],
+        "normalized_tasks": [
+          {
+            "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+            "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+            "effective_deadline": "2026-12-15T23:59:00+07:00",
+            "milestone_deadline": "2026-12-15",
+            "release": "2026-12-14T01:00:00+00:00",
+            "estimated_minutes": "120",
+            "overdue": "false"
+          }
+        ],
+        "capabilities": {
+          "tasks_only_confirm": true,
+          "scheduled_confirm": true,
+          "safe_confirm_replay": false,
+          "durable_resume": false
+        }
+      },
+      "token": "02e0d478ec0ce1f4aba43364524b90e0bd45f9287ae9b8b6f44b3bbcbb9ea6b7"
+    },
+    "request_id": "00000000-0000-0000-0000-000000000001",
+    "allow_unscheduled": false,
+    "schedule": true
+  },
+  "confirm_response": {
+    "projects": [
+      {
+        "project_ref": "e584bcb1687e8f91251ba50d-0:Project:2",
+        "project_id": "9bef6ce4-bba4-5b8c-979d-9d54ed1413df"
+      }
+    ],
+    "tasks": [
+      {
+        "task_ref": "e584bcb1687e8f91251ba50d-0:Tasks:2",
+        "task_id": "56b11c92-66e5-4503-8d6e-68a2891173b2"
+      }
+    ],
+    "milestone_count": 1,
+    "task_count": 1,
+    "approved_slot_count": 1,
+    "result_status": "imported_with_schedule",
+    "safe_confirm_replay": false,
+    "warnings": [
+      "GOOGLE_SYNC_NOT_REQUESTED",
+      "CONFIRM_REPLAY_UNAVAILABLE"
+    ],
+    "approved_slots": [
+      {
+        "slot_ref": "proposal:e584bcb1687e8f91251ba50d-0:Tasks:2:0",
+        "slot_id": "69db003e-d10d-54c8-b61e-dc1d35ced52c",
+        "task_id": "56b11c92-66e5-4503-8d6e-68a2891173b2",
+        "start": "2026-12-14T08:00:00+07:00",
+        "end": "2026-12-14T10:00:00+07:00",
+        "status": "Approved"
+      }
+    ],
+    "unscheduled_task_refs": []
+  }
+}

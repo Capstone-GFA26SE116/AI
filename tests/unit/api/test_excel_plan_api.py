@@ -26,10 +26,12 @@ def client():
     app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize("field", ["file", "files"])
 def test_excel_preview_requires_auth_and_returns_workbook_rows(
     client: TestClient,
+    field: str,
 ) -> None:
-    files = {"file": ("plan.xlsx", workbook())}
+    files = {field: ("plan.xlsx", workbook())}
     assert client.post(f"{PATH}/preview", files=files).status_code == 401
     result = client.post(f"{PATH}/preview", files=files, headers=HEADERS)
     assert result.status_code == 200

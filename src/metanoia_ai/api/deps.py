@@ -62,6 +62,7 @@ from metanoia_ai.application.use_cases.get_productive_hours import GetProductive
 from metanoia_ai.application.use_cases.get_project_chat import GetProjectChat
 from metanoia_ai.application.use_cases.get_task_chat import GetTaskChat
 from metanoia_ai.application.use_cases.group_chat import GroupChat
+from metanoia_ai.application.use_cases.import_batch import ImportBatch
 from metanoia_ai.application.use_cases.import_excel_plan import ImportExcelPlan
 from metanoia_ai.application.use_cases.import_projects import ImportProjects
 from metanoia_ai.application.use_cases.list_chat_history import ListChatHistory
@@ -1021,11 +1022,56 @@ def get_import_projects(
 
 def get_import_excel_plan(
     session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ImportExcelPlan:
     return ImportExcelPlan(
-        SqlExcelPlanRepository(session), now=lambda: datetime.now(UTC)
+        SqlExcelPlanRepository(session),
+        now=lambda: datetime.now(UTC),
+        batch_factory=lambda: get_import_batch(session, settings),
     )
 
 
 def get_excel_plan_reader() -> Callable[[bytes], PlanRows]:
     return read_plan
+
+
+def get_import_batch(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ImportBatch:
+    from fastapi import HTTPException
+
+    from metanoia_ai.domain.import_schedule import ImportSchedulingPolicy
+    from metanoia_ai.infrastructure.db.import_batch_context import (
+        SqlImportContextReader,
+    )
+    from metanoia_ai.infrastructure.files.import_draft import HmacDraftSigner
+
+    secret = settings.import_draft_signing_key
+    if (
+        secret is None
+        or secret.get_secret_value() == settings.jwt_secret.get_secret_value()
+    ):
+        raise HTTPException(503, detail={"code": "IMPORT_SIGNING_KEY_REQUIRED"})
+    try:
+        signer = HmacDraftSigner(secret.get_secret_value())
+    except ValueError as error:
+        raise HTTPException(
+            503, detail={"code": "IMPORT_SIGNING_KEY_REQUIRED"}
+        ) from error
+    return ImportBatch(
+        SqlExcelPlanRepository(session),
+        SqlImportContextReader(session),
+        signer,
+        now=lambda: datetime.now(UTC),
+        ttl_minutes=settings.import_draft_ttl_minutes,
+        policy=ImportSchedulingPolicy(
+            window_days=settings.schedule_window_days,
+            round_minutes=settings.schedule_round_minutes,
+            min_chunk_minutes=settings.schedule_min_chunk_minutes,
+            top_hours=settings.schedule_top_productive_hours,
+            initial_k=Decimal(str(settings.kbias_initial)),
+            breaks=tuple(settings.lunch_breaks()),
+            max_block_minutes=settings.schedule_max_block_minutes,
+        ),
+    )

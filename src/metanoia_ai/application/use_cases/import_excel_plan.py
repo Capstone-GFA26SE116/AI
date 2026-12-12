@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from metanoia_ai.application.ports.excel_plan_repository import ExcelPlanRepository
 from metanoia_ai.application.ports.project_chat_repository import NewMilestone, NewTask
 from metanoia_ai.application.ports.project_import_repository import NewProject
+from metanoia_ai.application.use_cases.import_batch import ImportBatch
 from metanoia_ai.application.use_cases.import_projects import ProjectLimitError
 from metanoia_ai.application.use_cases.list_chat_history import UserNotFoundError
 from metanoia_ai.domain.excel_plan import (
@@ -59,10 +60,22 @@ class SavedExcelPlan:
 
 class ImportExcelPlan:
     def __init__(
-        self, repo: ExcelPlanRepository, *, now: Callable[[], datetime]
+        self,
+        repo: ExcelPlanRepository,
+        *,
+        now: Callable[[], datetime],
+        batch_factory: Callable[[], ImportBatch] | None = None,
     ) -> None:
         self.repo = repo
         self.now = now
+        self.batch_factory = batch_factory
+
+    def batch_importer(self) -> ImportBatch:
+        if self.batch_factory is None:
+            from metanoia_ai.application.use_cases.import_batch import BatchError
+
+            raise BatchError("IMPORT_SIGNING_KEY_REQUIRED", 503)
+        return self.batch_factory()
 
     async def zone(self, user_id: UUID) -> ZoneInfo:
         zone = await self.repo.time_zone(user_id)

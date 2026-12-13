@@ -119,6 +119,7 @@ class BusyKind(StrEnum):
     CALENDAR_EVENT = "calendar_event"
     APPROVED_SLOT = "approved_slot"
     OTHER_TASK = "other_task"  # a running timer, or a slot of a task placed earlier
+    UNAVAILABLE_DAY = "unavailable_day"
 
 
 class BlockedBy(StrEnum):
@@ -128,6 +129,7 @@ class BlockedBy(StrEnum):
     CALENDAR_EVENT = "calendar_event"
     APPROVED_SLOT = "approved_slot"
     OTHER_TASK = "other_task"
+    UNAVAILABLE_DAY = "unavailable_day"
     OUTSIDE_WORK_HOURS = "outside_work_hours"  # the work day was over
     NONE = "none"  # starts as early as it can, or waited for a focus hour
 

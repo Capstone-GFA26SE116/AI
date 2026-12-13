@@ -12,6 +12,7 @@ from metanoia_ai.application.ports.project_chat_repository import (
 )
 from metanoia_ai.application.ports.reshuffle_repository import ReshuffleRepository
 from metanoia_ai.application.use_cases.reshuffle import ReshuffleSettings, to_calendar
+from metanoia_ai.domain.busy_day import busy_day_value, parse_busy_day, parse_day
 from metanoia_ai.domain.free_time import break_ranges
 from metanoia_ai.domain.models import TimeRange
 from metanoia_ai.domain.overrun_plan import BUSY_STATES, SlotState
@@ -19,27 +20,7 @@ from metanoia_ai.domain.project_breakdown import same_title_key, task_deadline
 from metanoia_ai.domain.reshuffle import Rules, overlaps, plan_insert
 
 _TASK_REQUEST = re.compile(r"^xem trước (bỏ việc|đổi hạn)\s*:\s*(.+)$", re.IGNORECASE)
-_DAY_REQUEST = re.compile(
-    r"^(?:bận (?:cả )?ngày\s+(?P<after>\S+)|"
-    r"ngày\s+(?P<before>\S+)\s+(?:(?:tôi|tui|mình|em)\s+)?bận\b)",
-    re.IGNORECASE,
-)
-_SLASH_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})(?:/(\d{4}))?$")
 MAX_LINES = 8
-
-
-def parse_day(value: str, current_year: int) -> date | None:
-    value = value.strip(" .,!?")
-    short = _SLASH_DATE.fullmatch(value)
-    try:
-        if short:
-            day, month, year = short.groups()
-            return date(int(year or current_year), int(month), int(day))
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            return date.fromisoformat(value)
-    except ValueError:
-        return None
-    return None
 
 
 class PreviewProjectRevision:
@@ -58,7 +39,7 @@ class PreviewProjectRevision:
     ) -> str | None:
         text = " ".join(text.split())
         task_request = _TASK_REQUEST.match(text)
-        day_request = _DAY_REQUEST.match(text)
+        day_request = busy_day_value(text)
         if task_request is None and day_request is None:
             return None
         tasks = await self.projects.revision_tasks(user_id, project.project_id)
@@ -67,7 +48,7 @@ class PreviewProjectRevision:
             command, payload = task_request.groups()
             return self._task_preview(tasks, project, command.casefold(), payload, now)
         assert day_request is not None
-        day = parse_day(day_request["after"] or day_request["before"], now.year)
+        day = parse_busy_day(day_request, now.date(), self.settings.window_days)
         return await self._day_preview(user_id, tasks, day, now)
 
     @staticmethod

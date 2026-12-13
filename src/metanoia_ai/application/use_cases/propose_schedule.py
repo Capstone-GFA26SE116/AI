@@ -40,6 +40,7 @@ from metanoia_ai.application.reason_writer import (
     ReasonResult,
     SlotReasonWriter,
 )
+from metanoia_ai.domain.busy_day import busy_day_value, parse_busy_day
 from metanoia_ai.domain.daily_capacity import (
     MIN_DAYS,
     daily_capacity,
@@ -113,6 +114,10 @@ class _LostLastCallError(Exception):
     """Another request used the last call while this one was running."""
 
 
+class InvalidAvailabilityError(ValueError):
+    """A busy date could not be resolved inside the proposal window."""
+
+
 @dataclass(frozen=True)
 class ProposedSlot:
     slot_id: UUID
@@ -132,6 +137,7 @@ class ProposalResult:
     explanation: str
     slots: tuple[ProposedSlot, ...]
     warnings: tuple[ProposalWarning, ...]
+    unavailable_days: tuple[date, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -188,12 +194,30 @@ class ProposeSchedule:
         language: Language,
         *,
         preserve_order: bool = False,
+        unavailable_days: Sequence[date] = (),
+        availability_note: str | None = None,
     ) -> ProposalResult:
         now = self.clock()
         subscription = await self._check_quota(user_id, now)
 
         window_end = now + timedelta(days=self.window_days)
         data = await self.repo.get_planning_data(user_id, now, window_end)
+        zone = data.hours.time_zone
+        today = now.astimezone(zone).date()
+        excluded = set(unavailable_days)
+        if availability_note is not None:
+            value = busy_day_value(availability_note)
+            day = parse_busy_day(value, today, self.window_days) if value else None
+            if day is None:
+                raise InvalidAvailabilityError(
+                    "Choose a valid busy date in the scheduling window."
+                )
+            excluded.add(day)
+        if any(not 0 <= (day - today).days < self.window_days for day in excluded):
+            raise InvalidAvailabilityError(
+                f"Busy dates must be within the next {self.window_days} days."
+            )
+        excluded_days = tuple(sorted(excluded))
         units, infos, timers = self._units(data, task_ids, subscription, now)
         if not units:
             return ProposalResult(
@@ -203,11 +227,16 @@ class ProposeSchedule:
                 explanation=summary(0, 0, [], language),
                 slots=(),
                 warnings=(),
+                unavailable_days=excluded_days,
             )
 
         blocks = busy_blocks(
             data.fixed_tasks, data.calendar_events, data.approved_slots, timers
         )
+        for day in excluded_days:
+            start = datetime.combine(day, time.min, zone)
+            end = datetime.combine(day + timedelta(days=1), time.min, zone)
+            blocks.append(BusyBlock(TimeRange(start, end), BusyKind.UNAVAILABLE_DAY))
         requested_order = tuple(dict.fromkeys(task_ids or ()))
         use_draft_order = preserve_order or (
             len(requested_order) > 1
@@ -235,7 +264,6 @@ class ProposeSchedule:
 
         proposal = self._proposal(plan, slot_ids, units, warnings, reasons, language)
         await self._save(user_id, subscription, proposal, reasons.calls)
-        zone = data.hours.time_zone  # times go back in the user's time zone
         return ProposalResult(
             proposal_id=proposal.proposal_id,
             is_feasible=proposal.is_feasible,
@@ -254,6 +282,7 @@ class ProposeSchedule:
                 for s in proposal.slots
             ),
             warnings=proposal.warnings,
+            unavailable_days=excluded_days,
         )
 
     # --- 1. Quota ---

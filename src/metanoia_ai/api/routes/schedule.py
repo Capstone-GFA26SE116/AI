@@ -29,6 +29,7 @@ from metanoia_ai.application.use_cases.plan_overrun import (
     SlotNotLateError,
 )
 from metanoia_ai.application.use_cases.propose_schedule import (
+    InvalidAvailabilityError,
     NoSubscriptionError,
     ProposalResult,
     ProposeSchedule,
@@ -58,6 +59,8 @@ router = APIRouter(prefix="/schedule", tags=["schedule"])
 class ProposeRequest(BaseModel):
     task_ids: list[UUID] | None = None  # None: every task that can be scheduled
     language: Language = Language.VI
+    unavailable_days: list[date] = Field(default_factory=list, max_length=31)
+    availability_note: str | None = Field(default=None, min_length=1, max_length=300)
 
 
 class SlotResponse(BaseModel):
@@ -87,6 +90,7 @@ class ProposalResponse(BaseModel):
     explanation: str
     slots: list[SlotResponse]
     warnings: list[WarningResponse]
+    unavailable_days: list[date] = Field(default_factory=list)
 
 
 @router.post("/propose")
@@ -97,7 +101,18 @@ async def propose(
 ) -> ProposalResponse:
     """Propose slots for the user's Flexible tasks. Nothing reaches the calendar yet."""
     try:
-        result = await use_case.execute(user_id, body.task_ids, body.language)
+        if body.unavailable_days or body.availability_note:
+            result = await use_case.execute(
+                user_id,
+                body.task_ids,
+                body.language,
+                unavailable_days=body.unavailable_days,
+                availability_note=body.availability_note,
+            )
+        else:
+            result = await use_case.execute(user_id, body.task_ids, body.language)
+    except InvalidAvailabilityError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except QuotaExceededError as error:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -116,6 +131,7 @@ def to_response(result: ProposalResult) -> ProposalResponse:
         is_feasible=result.is_feasible,
         missing_minutes=result.missing_minutes,
         explanation=result.explanation,
+        unavailable_days=list(result.unavailable_days),
         slots=[
             SlotResponse(
                 slot_id=s.slot_id,

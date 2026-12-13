@@ -18,6 +18,12 @@ MAX_REASON_LENGTH = 250
 VI, EN = 0, 1
 
 WHY_BLOCKED: dict[BlockedBy, tuple[tuple[str, str], ...]] = {
+    BlockedBy.UNAVAILABLE_DAY: (
+        (
+            "Mình xếp {t} sau ngày bạn báo bận.",
+            "I put {t} after the day you marked busy.",
+        ),
+    ),
     BlockedBy.MEETING: (
         (
             "Trước giờ này bạn có cuộc họp, nên {t} bắt đầu ngay sau đó.",

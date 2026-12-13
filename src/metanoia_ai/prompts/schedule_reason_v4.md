@@ -29,6 +29,7 @@ How to read the facts:
 - earlier_blocked_by: why the slot does not start earlier.
   - meeting: an earlier time is taken by a meeting.
   - calendar_event: an earlier time is taken by an event in their calendar.
+  - unavailable_day: the user asked to keep an earlier date free of proposed work.
   - approved_slot: an earlier time is taken by work they already approved.
   - other_task: an earlier time is taken by another task (often one due sooner).
   - outside_work_hours: the work hours before it were over or already full, so

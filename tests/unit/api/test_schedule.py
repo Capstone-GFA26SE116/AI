@@ -88,11 +88,13 @@ def test_t30_normal_call(client, setup):
         "explanation",
         "slots",
         "warnings",
+        "unavailable_days",
     }
     assert body["is_feasible"] is True
     assert body["missing_minutes"] is None
     assert body["explanation"] == "Xếp được 1/1 task."
     assert body["warnings"] == []
+    assert body["unavailable_days"] == []
     (slot,) = body["slots"]
     assert slot["task_id"] == str(setup.task.task_id)
     assert slot["subtask_id"] is None
@@ -101,6 +103,34 @@ def test_t30_normal_call(client, setup):
     assert slot["proposed_minutes"] == 78
     assert slot["explanation"] == "Good time for this task."
     assert body["proposal_id"] == str(setup.repo.pending(USER_ID)[0].proposal_id)
+
+
+def test_recalculate_with_two_busy_dates_only_changes_the_pending_proposal(
+    client, setup
+):
+    original = post(client).json()
+    result = post(
+        client,
+        {
+            "task_ids": [str(setup.task.task_id)],
+            "unavailable_days": ["2026-10-19"],
+            "availability_note": "ngày 20 tui bận rùi bạn xếp lịch khác được ko",
+        },
+    )
+    assert result.status_code == 200
+    proposed = result.json()
+    assert proposed["unavailable_days"] == ["2026-10-19", "2026-10-20"]
+    assert proposed["proposal_id"] != original["proposal_id"]
+    assert [slot["start"][:10] for slot in proposed["slots"]] == ["2026-10-21"]
+    assert str(setup.repo.pending(USER_ID)[0].proposal_id) == proposed["proposal_id"]
+
+
+def test_invalid_busy_note_leaves_the_current_proposal_pending(client, setup):
+    original = post(client).json()
+    response = post(client, {"availability_note": "ngày 31 tui bận rồi"})
+
+    assert response.status_code == 422
+    assert str(setup.repo.pending(USER_ID)[0].proposal_id) == original["proposal_id"]
 
 
 def test_english_and_task_ids(client, setup):

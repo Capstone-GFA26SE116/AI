@@ -94,7 +94,7 @@ def test_day_preview_keeps_other_projects_and_protected_work_untouched():
         ),
         fixed=(FixedTask(uuid4(), "Họp", at(20, 10), at(20, 11), False, False),),
     )
-    result = preview(world, sources, "Ngày 19/10 mình bận đột xuất cả ngày")
+    result = preview(world, sources, "Ngày 19 tui bận đột xuất cả ngày")
 
     assert "Dựng trang: 19/10 09:00 → 20/10 11:00–12:00" in result
     assert "Giữ nguyên 1 khung" in result

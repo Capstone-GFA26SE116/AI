@@ -167,3 +167,54 @@ def test_no_subscription_returns_409(client, setup):
     response = post(client)
     assert response.status_code == 409
     assert response.json() == {"detail": "No active subscription"}
+
+
+@pytest.mark.parametrize("from_draft", [True, False])
+def test_only_a_saved_draft_preserves_requested_order(client, setup, from_draft):
+    testing = task(title="Test the product", minutes=45)
+    handover = task(title="Hand over to client", minutes=90)
+    setup.repo.planning[USER_ID] = planning(handover, testing)
+    if from_draft:
+        setup.repo.applied_drafts.add((USER_ID, (testing.task_id, handover.task_id)))
+
+    response = client.post(
+        URL,
+        json={
+            "task_ids": [str(testing.task_id), str(handover.task_id)],
+        },
+        headers={"Authorization": f"Bearer {make_token()}"},
+    )
+
+    assert response.status_code == 200
+    first, second = response.json()["slots"]
+    expected = (testing, handover) if from_draft else (handover, testing)
+    assert [first["task_id"], second["task_id"]] == [
+        str(item.task_id) for item in expected
+    ]
+    assert second["start"] >= first["end"]
+
+
+def test_draft_order_leaves_handover_unscheduled_if_testing_cannot_fit(client, setup):
+    testing = task(title="Test the product", minutes=90, deadline=at(19, 9, 15))
+    handover = task(title="Hand over to client", minutes=45)
+    setup.repo.planning[USER_ID] = planning(handover, testing)
+    setup.repo.applied_drafts.add((USER_ID, (testing.task_id, handover.task_id)))
+
+    response = client.post(
+        URL,
+        json={
+            "task_ids": [str(testing.task_id), str(handover.task_id)],
+        },
+        headers={"Authorization": f"Bearer {make_token()}"},
+    )
+
+    assert response.status_code == 200
+    proposal = response.json()
+    assert proposal["slots"] == []
+    assert proposal["is_feasible"] is False
+    assert [
+        (warning["task_id"], warning["type"]) for warning in proposal["warnings"]
+    ] == [
+        (str(testing.task_id), "not_enough_time"),
+        (str(handover.task_id), "previous_task_unscheduled"),
+    ]

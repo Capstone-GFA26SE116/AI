@@ -182,7 +182,12 @@ class ProposeSchedule:
         self.min_focus_session_minutes = min_focus_session_minutes
 
     async def execute(
-        self, user_id: UUID, task_ids: Sequence[UUID] | None, language: Language
+        self,
+        user_id: UUID,
+        task_ids: Sequence[UUID] | None,
+        language: Language,
+        *,
+        preserve_order: bool = False,
     ) -> ProposalResult:
         now = self.clock()
         subscription = await self._check_quota(user_id, now)
@@ -203,17 +208,29 @@ class ProposeSchedule:
         blocks = busy_blocks(
             data.fixed_tasks, data.calendar_events, data.approved_slots, timers
         )
-        preferred = await self._preferred_hours(
-            user_id, subscription, data.hours.time_zone, now, units
+        requested_order = tuple(dict.fromkeys(task_ids or ()))
+        use_draft_order = preserve_order or (
+            len(requested_order) > 1
+            and await self.repo.matches_applied_draft(user_id, requested_order)
         )
-        plan = self._plan(data, units, blocks, now, window_end, preferred)
+        task_order = requested_order if use_draft_order else ()
+        preferred = (
+            {}
+            if task_order
+            else await self._preferred_hours(
+                user_id, subscription, data.hours.time_zone, now, units
+            )
+        )
+        plan = self._plan(data, units, blocks, now, window_end, task_order, preferred)
         warnings = list(plan.warnings)
         warnings += self._heavy_days(plan, data, now)  # FR-10d
         if not data.calendar_synced:
             warnings.append(ScheduleWarning(WarningType.CALENDAR_NOT_SYNCED))
 
         slot_ids = {slot: uuid4() for slot in plan.slots}
-        facts = self._facts(plan.slots, slot_ids, infos, units, blocks, data, now)
+        facts = self._facts(
+            plan.slots, slot_ids, infos, units, blocks, data, now, task_order
+        )
         reasons = await self.reason_writer.write(facts, language)
 
         proposal = self._proposal(plan, slot_ids, units, warnings, reasons, language)
@@ -399,7 +416,8 @@ class ProposeSchedule:
         blocks: list[BusyBlock],
         now: datetime,
         window_end: datetime,
-        preferred: Mapping[UUID, frozenset[int]],
+        task_order: Sequence[UUID] = (),
+        preferred: Mapping[UUID, frozenset[int]] | None = None,
     ) -> PlanResult:
         busy = [b.time for b in blocks]
         busy += break_ranges(data.hours, now, self.window_days, self.breaks)
@@ -420,10 +438,11 @@ class ProposeSchedule:
                 spread=self.spread,
                 max_block_minutes=self.max_block_minutes,
                 existing_load=existing_load,
+                task_order=task_order,
                 preferred_hours_by_domain=preferences,
             )
 
-        personalized = propose(preferred)
+        personalized = propose(preferred or {})
         if preferred and personalized.warnings:
             baseline = propose({})
             if planned_minutes_by_unit(baseline) - planned_minutes_by_unit(
@@ -455,10 +474,18 @@ class ProposeSchedule:
         blocks: Sequence[BusyBlock],
         data: PlanningData,
         now: datetime,
+        task_order: Sequence[UUID] = (),
     ) -> dict[UUID, SlotFacts]:
         """Facts per slot, including why it starts when it does (plan #32)."""
         productive = top_productive_hours(data.productive_scores, self.top_hours)
         ranks = priority_ranks(units)
+        if task_order:
+            ranks = {
+                task_id: index
+                for index, task_id in enumerate(
+                    (task_id for task_id in task_order if task_id in ranks), start=1
+                )
+            }
         by_task: dict[UUID, list[PlannedSlot]] = {}
         for slot in sorted(slots, key=lambda s: s.start):
             by_task.setdefault(slot.task_id, []).append(slot)
@@ -596,7 +623,10 @@ def missing_minutes(
             needed = warning.needed_minutes or 0
             short = needed - (warning.free_minutes or 0)
             total += short if short > 0 else needed
-        elif warning.type is WarningType.OVERDUE and warning.task_id is not None:
+        elif warning.task_id is not None and warning.type in (
+            WarningType.OVERDUE,
+            WarningType.PREVIOUS_TASK_UNSCHEDULED,
+        ):
             total += by_task.get(warning.task_id, 0)
     return total
 

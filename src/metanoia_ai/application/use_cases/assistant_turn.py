@@ -54,6 +54,7 @@ from metanoia_ai.application.use_cases.reshuffle import (
     BlockInvalidError,
     CatchUp,
     InsertBlock,
+    InsertResult,
     PostponeSlot,
 )
 from metanoia_ai.application.use_cases.send_task_chat_message import (
@@ -62,6 +63,7 @@ from metanoia_ai.application.use_cases.send_task_chat_message import (
 from metanoia_ai.domain import assistant_text as say
 from metanoia_ai.domain.assistant_text import DueMilestone, Emotion, TimedLine
 from metanoia_ai.domain.assistant_tools import (
+    APPOINTMENT_TOOLS,
     DEFAULT_EXTRA_MINUTES,
     NAMED_TOOLS,
     RESHUFFLE_TOOLS,
@@ -73,23 +75,44 @@ from metanoia_ai.domain.assistant_tools import (
     parse_choice,
     router_schema,
 )
-from metanoia_ai.domain.briefing import schedule_between
-from metanoia_ai.domain.local_router import LocalRouter, LocalSettings, local_choice
+from metanoia_ai.domain.briefing import falls_on, schedule_between
+from metanoia_ai.domain.local_router import (
+    WRITE_PHRASES,
+    LocalRouter,
+    LocalSettings,
+    asks_about_calendar_capabilities,
+    has_phrase,
+    local_choice,
+)
 from metanoia_ai.domain.memory_text import mask_contact
-from metanoia_ai.domain.models import Language
+from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
+from metanoia_ai.domain.reshuffle import InsertPlan
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
-from metanoia_ai.domain.spoken_period import SpokenPeriod, period_range
+from metanoia_ai.domain.spoken_appointment import (
+    spoken_appointment,
+    spoken_urgent_block,
+)
+from metanoia_ai.domain.spoken_period import (
+    SpokenPeriod,
+    explicit_calendar_query,
+    period_range,
+)
 from metanoia_ai.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
 
-PROMPT_VERSION = "assistant_router_v5"  # v5: schedule changes (FR-22d)
+PROMPT_VERSION = "assistant_router_v7"
 NOW_FORMAT = "%Y-%m-%d %H:%M"
 # FR-22c #4: a voice-started timer is attached to the task's slot starting this soon.
 SLOT_AHEAD_MINUTES = 30
 DEFAULT_BLOCK_MINUTES = 60  # FR-22d #12: an urgent block said without an end
 ACTIVE_PROJECT = "Active"
+CALENDAR_DATE_QUESTION = {
+    Language.VI: "Bạn muốn xem lịch ngày nào? Bạn có thể nói ngày 7 tháng 12, tuần này hoặc tuần sau.",
+    Language.EN: "Which date do you mean? Give a date or say this week or next week.",
+}
+
 # Named tools whose name is a task (the others name a project).
 TASK_NAMED_TOOLS = frozenset({ToolName.SIMILAR_TASK_TIME, ToolName.START_TIMER})
 # Milestones still to deliver; Delivered / Approved ones are done for the user.
@@ -134,6 +157,9 @@ class ActionType(StrEnum):
     INSERT_BLOCK = "insert_block"  # create a Fixed task, PUT moved slots
     POSTPONE = "postpone"  # PUT the slot
     CATCH_UP = "catch_up"  # PUT each slot
+    ADD_APPOINTMENT = "add_appointment"
+    UPDATE_APPOINTMENT = "update_appointment"
+    DELETE_APPOINTMENT = "delete_appointment"
 
 
 class FocusStop(StrEnum):
@@ -158,6 +184,10 @@ class PendingAction:
     # FR-22d: the proposal the app shows and applies (InsertResult / PostponeResult /
     # CatchUpResult); the API turns it into the same body as the /schedule endpoint.
     preview: object | None = None
+    appointment_start: datetime | None = None
+    appointment_end: datetime | None = None
+    previous_start: datetime | None = None
+    previous_end: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -271,6 +301,68 @@ class AssistantTurn:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        if asks_about_calendar_capabilities(request.text):
+            return await self._run(
+                ToolChoice(ToolName.SMALLTALK, 1.0, smalltalk=SmalltalkKind.HELP),
+                request,
+                now,
+                zone,
+                self._calls_left(plan),
+            )
+
+        appointment = spoken_appointment(request.text, now)
+        if appointment is not None:
+            return await self._run(
+                appointment, request, now, zone, self._calls_left(plan)
+            )
+
+        urgent_block = spoken_urgent_block(request.text, now)
+        if urgent_block is not None:
+            if urgent_block.appointment_date is None:
+                return Turn(
+                    TurnKind.CLARIFY,
+                    ToolName.INSERT_BLOCK,
+                    CALENDAR_DATE_QUESTION[request.language],
+                    Emotion.THINKING,
+                )
+            return await self._run(
+                urgent_block, request, now, zone, self._calls_left(plan)
+            )
+
+        if (
+            explicit_calendar_query(request.text, now) is not None
+            and (
+                has_phrase(
+                    request.text,
+                    ("lich", "schedule", "calendar", "phai lam", "can lam", "viec gi"),
+                )
+                or (
+                    request.history
+                    and request.history[-1].role == "assistant"
+                    and request.history[-1].text in CALENDAR_DATE_QUESTION.values()
+                )
+            )
+            and not has_phrase(
+                request.text,
+                (
+                    *WRITE_PHRASES,
+                    "chen",
+                    "doi",
+                    "doi lich",
+                    "sap xep",
+                    "move",
+                    "reschedule",
+                ),
+            )
+        ):
+            return await self._run(
+                ToolChoice(ToolName.SCHEDULE_FOR, 1.0),
+                request,
+                now,
+                zone,
+                self._calls_left(plan),
+            )
 
         local = await self._local_choice(request)
         if local is not None:
@@ -424,13 +516,46 @@ class AssistantTurn:
                 return answer(reply, Emotion.NEUTRAL if lines else Emotion.HAPPY)
             case ToolName.SCHEDULE_FOR:
                 period = choice.period or SpokenPeriod.TODAY
-                window = period_range(period, now, zone)
+                explicit = explicit_calendar_query(request.text, now)
+                if explicit is not None and explicit.window is None:
+                    return Turn(
+                        TurnKind.CLARIFY,
+                        tool,
+                        CALENDAR_DATE_QUESTION[lang],
+                        Emotion.THINKING,
+                    )
+                window = (
+                    explicit.window
+                    if explicit and explicit.window
+                    else period_range(period, now, zone)
+                )
                 rows = await self.repo.schedule(user, window.start, window.end)
                 schedule = schedule_between(
                     rows.slots, rows.fixed_tasks, rows.events, window, now, zone
                 )
                 lines = [TimedLine(i.title, i.start) for i in schedule.items]
-                return answer(say.schedule_text(period, lines, zone, lang))
+                if explicit is not None:
+                    lines.extend(
+                        TimedLine(
+                            event.title, max(event.start, window.start), all_day=True
+                        )
+                        for event in rows.events
+                        if event.is_all_day
+                        and not event.is_cancelled
+                        and not event.is_created_by_metanoia
+                        and falls_on(event.start, event.end, window)
+                    )
+                    lines.sort(key=lambda item: item.at)
+                return answer(
+                    say.schedule_text(
+                        period,
+                        lines,
+                        zone,
+                        lang,
+                        date_window=window if explicit else None,
+                        week=explicit.week if explicit else False,
+                    )
+                )
             case ToolName.RUNNING_TIMER:
                 focus = await self.backend.current_focus(request.auth_header)
                 if focus is None:
@@ -502,6 +627,8 @@ class AssistantTurn:
                 return await self._milestones(choice, request, now, zone)
             case _ if tool in WRITE_TOOLS:
                 return await self._command(choice, request, now, zone)
+            case _ if tool in APPOINTMENT_TOOLS:
+                return await self._appointment(choice, request, now, zone)
             case _ if tool in RESHUFFLE_TOOLS:
                 return await self._reshuffle(choice, request, now, zone)
         raise ValueError(f"tool {tool} has no reader")  # pragma: no cover
@@ -723,6 +850,172 @@ class AssistantTurn:
             ),
         )
 
+    async def _appointment(
+        self, choice: ToolChoice, request: TurnRequest, now: datetime, zone: ZoneInfo
+    ) -> Turn:
+        tool = choice.tool
+        vi = request.language is Language.VI
+        short = "%H:%M %d/%m" if vi else "%b %d %H:%M"
+
+        def answer(text: str) -> Turn:
+            return Turn(TurnKind.ANSWER, tool, text, Emotion.NEUTRAL)
+
+        def confirm(text: str, action: PendingAction) -> Turn:
+            return Turn(TurnKind.CONFIRM, tool, text, Emotion.THINKING, action=action)
+
+        existing = None
+        if tool is not ToolName.ADD_APPOINTMENT:
+            # Match only upcoming personal Fixed tasks owned by the caller.
+            rows = await self.repo.schedule(
+                request.user_id, now, now + timedelta(days=90)
+            )
+            fixed = {
+                item.task_id: item
+                for item in rows.fixed_tasks
+                if not item.is_skipped
+                and item.start >= now
+                and (
+                    tool is not ToolName.DELETE_APPOINTMENT
+                    or not choice.appointment_date
+                    or item.start.astimezone(zone).date() == choice.appointment_date
+                )
+            }
+            picked = await self._pick(
+                choice,
+                request,
+                [NamedItem(k, item.title) for k, item in fixed.items()],
+                "cuộc hẹn",
+                "appointment",
+            )
+            if isinstance(picked, Turn):
+                if picked.options:
+                    return Turn(
+                        TurnKind.CLARIFY,
+                        tool,
+                        picked.reply,
+                        Emotion.THINKING,
+                        options=tuple(
+                            TurnOption(
+                                option.id,
+                                f"{option.title} · {fixed[option.id].start.astimezone(zone):{short}}",
+                            )
+                            for option in picked.options
+                        ),
+                    )
+                return picked
+            existing = fixed[picked.id]
+            if tool is ToolName.DELETE_APPOINTMENT:
+                old = existing.start.astimezone(zone).strftime(short)
+                return confirm(
+                    f"Xóa {existing.title} lúc {old}?"
+                    if vi
+                    else f"Delete {existing.title} at {old}?",
+                    PendingAction(
+                        ActionType.DELETE_APPOINTMENT,
+                        task_id=existing.task_id,
+                        task_title=existing.title,
+                        previous_start=existing.start,
+                        previous_end=existing.end,
+                    ),
+                )
+
+        title = existing.title if existing else choice.name
+        old_start = existing.start.astimezone(zone) if existing else None
+        day = choice.appointment_date or (old_start.date() if old_start else None)
+        start_clock = choice.start_time or (
+            old_start.time() if old_start and choice.appointment_date else None
+        )
+        missing = []
+        if not title:
+            missing.append("tên cuộc hẹn" if vi else "the appointment name")
+        if day is None:
+            missing.append("ngày hẹn" if vi else "the date")
+        if start_clock is None:
+            missing.append(
+                "giờ bắt đầu (sáng hay tối)" if vi else "the start time (am or pm)"
+            )
+        if not existing and choice.end_time is None and choice.minutes is None:
+            missing.append(
+                "giờ kết thúc hoặc thời lượng" if vi else "the end time or duration"
+            )
+        if missing:
+            details = ", ".join(missing)
+            return answer(
+                f"Bạn cho mình biết {details} nhé."
+                if vi
+                else f"Please provide {details}."
+            )
+        start = datetime.combine(day, start_clock, tzinfo=zone)
+        if existing and choice.end_time is None and choice.minutes is None:
+            end = start + (existing.end - existing.start)
+        elif choice.end_time is not None:
+            end = datetime.combine(day, choice.end_time, tzinfo=zone)
+        else:
+            end = start + timedelta(minutes=choice.minutes or 0)
+        if start < now or start >= end:
+            return answer(
+                "Bạn chọn giờ hẹn trong tương lai và giờ kết thúc sau giờ bắt đầu nhé."
+                if vi
+                else "Choose a future start and an end after it."
+            )
+
+        rows = await self.repo.schedule(request.user_id, start, end)
+        span = TimeRange(start, end)
+        calendar = schedule_between(
+            rows.slots, rows.fixed_tasks, rows.events, span, now, zone
+        )
+        conflicts = [
+            item
+            for item in calendar.items
+            if not existing or item.task_id != existing.task_id
+        ]
+        conflict_count = len(conflicts) + len(calendar.all_day)
+        warning = (
+            (
+                f" Trùng {conflict_count} mục trên lịch."
+                if vi
+                else f" Overlaps {conflict_count} calendar items."
+            )
+            if conflict_count
+            else ""
+        )
+        new = f"{start:{short}}–{end:%H:%M}"
+        if existing:
+            old = f"{old_start:{short}}–{existing.end.astimezone(zone):%H:%M}"
+            return confirm(
+                (
+                    f"Dời {title} từ {old} sang {new}?"
+                    if vi
+                    else f"Move {title} from {old} to {new}?"
+                )
+                + warning,
+                PendingAction(
+                    ActionType.UPDATE_APPOINTMENT,
+                    task_id=existing.task_id,
+                    task_title=title,
+                    appointment_start=start,
+                    appointment_end=end,
+                    previous_start=existing.start,
+                    previous_end=existing.end,
+                ),
+            )
+
+        reply = (
+            f"Thêm {title} vào lịch lúc {new}?" if vi else f"Add {title} at {new}?"
+        ) + warning
+        # Use the existing preview and project/domain selector; ordinary appointments never move slots.
+        preview = InsertResult(
+            title,
+            InsertPlan(span, (), (), (), (), None, None, (), False),
+            reply,
+            zone.key,
+            None,
+            None,
+        )
+        return confirm(
+            reply, PendingAction(ActionType.ADD_APPOINTMENT, preview=preview)
+        )
+
     # --- FR-22d: schedule changes ---
 
     async def _reshuffle(
@@ -810,10 +1103,12 @@ def block_times(
 ) -> tuple[datetime, datetime] | None:
     """The spoken block on the user's clock; None when no start time was said (#12).
     No end and no length → 60 minutes. An end not after the start → None (ask again)."""
-    if choice.start_time is None:
+    if choice.start_time is None or (
+        choice.appointment_date is not None and choice.end_time is None
+    ):
         return None
-    day = now.astimezone(zone).date()
-    if choice.period is SpokenPeriod.TOMORROW:
+    day = choice.appointment_date or now.astimezone(zone).date()
+    if choice.appointment_date is None and choice.period is SpokenPeriod.TOMORROW:
         day += timedelta(days=1)
     start = datetime.combine(day, choice.start_time, tzinfo=zone)
     if choice.end_time is not None:

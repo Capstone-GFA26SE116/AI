@@ -47,6 +47,15 @@ Ký hiệu: **AI ghi** = AI service được INSERT/UPDATE · **Chỉ đọc** =
 - `OriginalStartTime`, `IsManualOverride`, `GoogleEventId`, `SyncFailed`: của Backend (FR-11), AI không ghi.
 - Đổi sang đã duyệt: việc của Backend (FR-11).
 
+**Ngoại lệ import đã được người dùng xác nhận ngày 2026-12-11:** API AI
+`POST /projects/import/plan` (payload review mới) được tạo trực tiếp slot `Approved`
+cho **task mới trong cùng lần import**, sau khi người dùng xác nhận bản review.
+Project/Milestone/Task/slot được lưu trong cùng transaction; task có slot chuyển thành
+`Scheduled`, Fixed hợp lệ có `FixedStart/FixedEnd`. Import không sửa slot/task cũ,
+không supersede proposal, không tự đồng bộ Google. Đường FR-10/FR-11 thông thường
+vẫn giữ quyền sở hữu cũ. Không thay đổi schema; chi tiết guard và giới hạn ở
+`SMART_IMPORT_HANDOFF.md`.
+
 ### `AIUsageLog` — AI ghi (mỗi lần gọi LLM 1 dòng)
 - `UserSubscriptionId` **NOT NULL** (user không có gói → không ghi được) · `Feature` ∈ {`Chat`, `Schedule`, `Briefing`, `Embedding`}.
 - `Model` NOT NULL · `InputTokens`, `OutputTokens` ≥ 0 · `Cost` numeric NOT NULL ⚠️ (đơn vị tiền chưa chốt) ·

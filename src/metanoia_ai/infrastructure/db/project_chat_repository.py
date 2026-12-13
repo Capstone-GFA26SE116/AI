@@ -45,6 +45,7 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectNumbers,
 )
 from metanoia_ai.domain.project_chat_context import MAX_CONTEXT_ITEMS, ContextEntry
+from metanoia_ai.domain.project_context import CONTEXT_VERSION
 from metanoia_ai.domain.project_discussion import (
     DiscussionNotes,
     ProjectUpdate,
@@ -59,7 +60,7 @@ from metanoia_ai.infrastructure.db.chat_repository import (
 
 PROPOSAL_VERSION = "project_v1"  # #31: not the task chat's 1
 DISCUSS_VERSION = "project_discuss_v1"  # FR-08b-3: a checklist, never a draft
-CONTEXT_VERSION = "project_context_v1"
+COMMAND_CONTEXT_VERSION = "project_chat_command_v1"
 STATUS_FROM_DB = {
     "Open": ConversationStatus.OPEN,
     "Applied": ConversationStatus.APPLIED,
@@ -116,7 +117,13 @@ MESSAGE_COLUMNS = """
     WHERE m."ConversationId" = :conversation_id AND cv."Scope" = 'Project'
       AND p."UserId" = :user_id
 """
-LIST_MESSAGES = text(MESSAGE_COLUMNS + ' ORDER BY m."CreatedAt", m."Id"')
+LIST_MESSAGES = text(
+    MESSAGE_COLUMNS
+    + " AND (m.\"ProposalJson\"->>'version') IS DISTINCT FROM '"
+    + CONTEXT_VERSION
+    + "'"
+    + ' ORDER BY m."CreatedAt", m."Id"'
+)
 LIST_PROJECT_CONTEXT = text("""
     WITH latest AS (
         SELECT DISTINCT ON (m."ProposalJson"->>'key')
@@ -126,7 +133,7 @@ LIST_PROJECT_CONTEXT = text("""
         JOIN "Project" p ON p."Id" = cv."ProjectId"
         WHERE p."Id" = :project_id AND p."UserId" = :user_id
           AND cv."Scope" = 'Project' AND m."Sender" = 'AI'
-          AND m."ProposalJson"->>'version' = 'project_context_v1'
+          AND m."ProposalJson"->>'version' = :version
         ORDER BY m."ProposalJson"->>'key', m."CreatedAt" DESC, m."Id" DESC
     )
     SELECT entry::text
@@ -284,7 +291,8 @@ ADD_TASK = text("""
 MARK_MESSAGE_APPLIED = text("""
     UPDATE "ChatMessage" m
     SET "ProposalJson" = jsonb_set(
-        m."ProposalJson", '{applied_at}', to_jsonb(clock_timestamp())
+        jsonb_set(m."ProposalJson", '{applied_at}', to_jsonb(clock_timestamp())),
+        '{applied_task_ids}', CAST(CAST(:task_ids AS text) AS jsonb)
     )
     FROM "ChatConversation" cv
     JOIN "Project" p ON p."Id" = cv."ProjectId"
@@ -410,10 +418,10 @@ def proposal_from_json(
     if not raw:
         return None, None
     data = json.loads(raw)
+    if data.get("version") in (CONTEXT_VERSION, COMMAND_CONTEXT_VERSION):
+        return None, None
     if data.get("version") == DISCUSS_VERSION:
         return None, notes_from_json(data)
-    if data.get("version") == CONTEXT_VERSION:
-        return None, None
     return draft_from_json(raw), None
 
 
@@ -534,7 +542,7 @@ def to_message(row: Row) -> ProjectChatMessage:
 
 def context_from_json(raw: str) -> ContextEntry | None:
     data = json.loads(raw)
-    if data.get("version") != CONTEXT_VERSION:
+    if data.get("version") != COMMAND_CONTEXT_VERSION:
         return None
     attachment_id = data.get("attachment_id")
     return ContextEntry(
@@ -626,7 +634,7 @@ class SqlProjectChatRepository:
         elif context_entry is not None:
             proposal = json.dumps(
                 {
-                    "version": CONTEXT_VERSION,
+                    "version": COMMAND_CONTEXT_VERSION,
                     "key": context_entry.key,
                     "label": context_entry.label,
                     "text": context_entry.text,
@@ -665,6 +673,7 @@ class SqlProjectChatRepository:
             "project_id": project_id,
             "user_id": user_id,
             "limit": MAX_CONTEXT_ITEMS,
+            "version": COMMAND_CONTEXT_VERSION,
         }
         result = await self.session.execute(LIST_PROJECT_CONTEXT, params)
         return [entry for raw in result.scalars() if (entry := context_from_json(raw))]
@@ -795,13 +804,18 @@ class SqlProjectChatRepository:
         return task_id
 
     async def mark_applied(
-        self, user_id: UUID, conversation_id: UUID, message_id: UUID
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        message_id: UUID,
+        task_ids: tuple[UUID, ...] = (),
     ) -> None:
         params = {
             "conversation_id": conversation_id,
             "user_id": user_id,
             "message_id": message_id,
         }
+        params["task_ids"] = json.dumps([str(task_id) for task_id in task_ids])
         result = await self.session.execute(MARK_MESSAGE_APPLIED, params)
         if result.scalar_one_or_none() is None:
             raise NotOwnedError(str(message_id))

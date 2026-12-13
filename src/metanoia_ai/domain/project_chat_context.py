@@ -37,7 +37,7 @@ def context_command(text: str) -> tuple[ContextCommand, str] | None:
         "share this file with the project",
     }:
         return (ContextCommand.SHARE, "") if not sep else None
-    if sep and head.strip().casefold() in {"chốt", "remember"}:
+    if sep and "=" in tail and head.strip().casefold() in {"chốt", "remember"}:
         return ContextCommand.DECISION, tail.strip()
     if sep and head.strip().casefold() in {"ngừng chia sẻ file", "unshare file"}:
         return ContextCommand.UNSHARE, tail.strip()

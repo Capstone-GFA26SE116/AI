@@ -193,6 +193,18 @@ def test_samples_are_valid_and_fill_the_prompt():
         assert "$" not in text, sample["name"]
 
 
+def test_discuss_prompt_explains_evidence_and_corrects_unsupported_history():
+    text = fill(
+        history=[ProjectChatLine("assistant", "VNR202 có sáu chương.")],
+        message="Bạn lấy thông tin ở đâu?",
+    )
+    assert "You have no web search in this chat." in text
+    assert "is not evidence by itself." in text
+    assert "explicitly correct it" in text
+    assert "table of\n  contents" in text
+    assert "Bạn lấy thông tin ở đâu?" in text
+
+
 @pytest.mark.parametrize(
     ("field", "value", "evidence", "message"),
     [

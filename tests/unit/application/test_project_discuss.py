@@ -9,6 +9,7 @@ from metanoia_ai.application.project_chat_writer import PersonalDiscussAnswer
 from metanoia_ai.application.use_cases.send_task_chat_message import (
     AIUnavailableError,
 )
+from metanoia_ai.domain.project_context import ConfirmedFact, ContextTopic
 from metanoia_ai.domain.project_discussion import ChatMode
 from tests.unit.application.fakes import FakeLLMClient
 from tests.unit.application.test_project_chat import (
@@ -125,3 +126,36 @@ def test_plan_is_still_the_default_mode():
 
     assert turn.ai_message.notes is None
     assert "Do NOT make the plan here" not in llm.prompts[0]
+
+
+def test_user_correction_reaches_planner_in_a_new_conversation():
+    class ContextStore:
+        fact: ConfirmedFact | None = None
+
+        async def record(self, user_id, conversation_id, fact):
+            assert (user_id, conversation_id) == (world.user, world.chat_id)
+            self.fact = fact
+
+        async def facts(self, user_id, project_id):
+            assert (user_id, project_id) == (world.user, world.project.project_id)
+            return (self.fact,) if self.fact else ()
+
+    world = World()
+    store = ContextStore()
+    correction = "Lớp mình chỉ thi chương 1–4."
+    answer = json.loads(DISCUSS)
+    answer["project_updates"] = []
+    answer["correction"] = {"topic": "scope", "quote": correction}
+    llm = FakeLLMClient(json.dumps(answer), draft_answer())
+    use_case = world.use_case(llm)
+    use_case.context_store = store
+    run(use_case.execute(world.user, world.chat_id, correction, mode=ChatMode.DISCUSS))
+    assert store.fact == ConfirmedFact(ContextTopic.SCOPE, correction)
+
+    new = run(
+        world.repo.create_conversation(world.user, world.project.project_id, "Chat mới")
+    )
+    run(use_case.execute(world.user, new.conversation_id, "Lên kế hoạch"))
+    prompt = llm.prompts[-1]
+    assert '"user_confirmed_context"' in prompt
+    assert f'"scope": "{correction}"' in prompt

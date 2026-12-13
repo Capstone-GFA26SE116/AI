@@ -11,7 +11,7 @@ Bản triển khai trong AI repo · 2026-12-13
 | Đính kèm một file từ máy và gửi `Dùng file này cho cả dự án` | Tạo bản tóm tắt dùng chung. Nếu tên và nội dung đưa vào bước tóm tắt vẫn giống lần chia sẻ hiện tại, dùng lại bản đã lưu. |
 | `Ngừng chia sẻ file: brief.txt` | Ngừng đưa bản tóm tắt dùng chung vào prompt. Tệp gốc vẫn thuộc lịch sử chat đã đính kèm. |
 
-Các thao tác trên dùng API và giao diện chat hiện có. Dữ liệu xác nhận nằm trong `ChatMessage.ProposalJson` với phiên bản `project_context_v1`, nên bản này không cần migration. Mỗi lượt nạp tối đa 12 mục đang có hiệu lực gần nhất. Khi chia sẻ file dài, bản tóm tắt có thể chỉ dựa trên phần trích giới hạn và chat có thông báo. Tệp từ thư viện tiếp tục dùng luồng quyền và truy xuất hiện có.
+Các thao tác trên dùng API và giao diện chat hiện có. Dữ liệu xác nhận từ lệnh chat nằm trong `ChatMessage.ProposalJson` với phiên bản `project_chat_command_v1`, nên bản này không cần migration. Mỗi lượt nạp tối đa 12 mục đang có hiệu lực gần nhất. Khi chia sẻ file dài, bản tóm tắt có thể chỉ dựa trên phần trích giới hạn và chat có thông báo. Tệp từ thư viện tiếp tục dùng luồng quyền và truy xuất hiện có.
 
 ### Bản nháp dùng lịch và dữ liệu cá nhân
 

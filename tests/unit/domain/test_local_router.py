@@ -5,6 +5,7 @@ import json
 import pytest
 
 from metanoia_ai.domain.assistant_tools import (
+    APPOINTMENT_TOOLS,
     READ_TOOLS,
     SmalltalkKind,
     ToolChoice,
@@ -110,7 +111,7 @@ def test_a_question_about_the_timer_is_not_a_command() -> None:
 
 def test_every_label_has_examples() -> None:
     labels = {e.label for e in EXAMPLES}
-    tools = {t.value for t in ToolName} - {"smalltalk"}
+    tools = {t.value for t in set(ToolName) - APPOINTMENT_TOOLS} - {"smalltalk"}
     assert labels == tools | {"smalltalk_greet", "smalltalk_thanks", "smalltalk_help"}
 
 
@@ -252,3 +253,15 @@ def test_a_tiny_router_works_on_its_own_examples() -> None:
     )
     choice = local_choice(router, "Tôi còn bao nhiêu lượt AI?", False, SETTINGS)
     assert choice.tool is ToolName.AI_QUOTA
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Thêm cuộc hẹn với sếp ngày mai lúc 7 giờ sáng",
+        "Dời cuộc họp với sếp sang 8 giờ sáng",
+        "Xóa cuộc hẹn với sếp",
+    ],
+)
+def test_appointment_requests_reach_the_llm(sentence):
+    assert ask(sentence) is None

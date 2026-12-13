@@ -31,8 +31,8 @@ class Scheduler:
         self.error = None
         self.calls = []
 
-    async def execute(self, user_id, task_ids, language):
-        self.calls.append((list(task_ids), language))
+    async def execute(self, user_id, task_ids, language, *, preserve_order=False):
+        self.calls.append((list(task_ids), language, preserve_order))
         if self.error:
             raise self.error
         start = datetime(2026, 10, 20, 2, 0, tzinfo=UTC)
@@ -63,7 +63,7 @@ def test_applies_and_returns_the_schedule(client, world, scheduler):  # noqa: F8
     assert response.status_code == 201
     body = response.json()
     created = [t["id"] for m in body["applied"]["milestones"] for t in m["tasks"]]
-    assert scheduler.calls == [([UUID(c) for c in created], "en")]
+    assert scheduler.calls == [([UUID(c) for c in created], "en", True)]
     assert body["schedule"]["explanation"] == "Đã xếp 1 việc."
     assert body["schedule"]["slots"][0]["task_id"] == created[0]
     assert body["schedule_error"] is None

@@ -42,7 +42,12 @@ class Scheduler(Protocol):
     """What this use case needs from FR-10 (ProposeSchedule)."""
 
     async def execute(
-        self, user_id: UUID, task_ids: Sequence[UUID] | None, language: Language
+        self,
+        user_id: UUID,
+        task_ids: Sequence[UUID] | None,
+        language: Language,
+        *,
+        preserve_order: bool = False,
     ) -> ProposalResult: ...
 
 
@@ -72,7 +77,9 @@ class ApplyAndSchedule:
         if not task_ids:  # every task was a duplicate: nothing to place, no AI call
             return AppliedAndScheduled(applied, None)
         try:
-            schedule = await self.scheduler.execute(user_id, task_ids, language)
+            schedule = await self.scheduler.execute(
+                user_id, task_ids, language, preserve_order=True
+            )
         except QuotaExceededError:
             return AppliedAndScheduled(applied, None, ScheduleError.QUOTA_EXCEEDED)
         except NoSubscriptionError:

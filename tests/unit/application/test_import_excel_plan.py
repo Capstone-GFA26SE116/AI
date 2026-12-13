@@ -30,6 +30,12 @@ class PlanRepo:
         self.milestones: dict[UUID, tuple[UUID, NewMilestone]] = {}
         self.tasks: list[tuple[UUID, NewTask]] = []
         self.fail_task = False
+        self.slots = []
+        self.approved_tasks = {}
+        self.task_ids = {}
+        self.approval_guard = False
+        self.guard_calls = 0
+        self.fail_slot = False
 
     async def time_zone(self, user_id: UUID) -> ZoneInfo:
         return ZoneInfo("Asia/Ho_Chi_Minh")
@@ -59,17 +65,58 @@ class PlanRepo:
         if self.fail_task:
             raise RuntimeError("insert failed")
         self.tasks.append((project_id, task))
-        return uuid4()
+        task_id = uuid4()
+        self.task_ids[task_id] = task
+        return task_id
+
+    @asynccontextmanager
+    async def approved_transaction(self):
+        async with self.transaction():
+            self.approval_guard = True
+            self.guard_calls += 1
+            try:
+                yield
+            finally:
+                self.approval_guard = False
+
+    async def approve_imported_task(
+        self, user_id, task_id, fixed_start=None, fixed_end=None
+    ):
+        assert self.approval_guard and task_id in self.task_ids
+        self.approved_tasks[task_id] = (fixed_start, fixed_end)
+
+    async def add_approved_slot(
+        self, user_id, slot_id, task_id, start, end, k_bias_used, explanation
+    ):
+        assert self.approval_guard and task_id in self.approved_tasks
+        if self.fail_slot:
+            raise RuntimeError("slot insert failed")
+        self.slots.append(
+            {
+                "id": slot_id,
+                "task_id": task_id,
+                "start": start,
+                "end": end,
+                "k_bias_used": k_bias_used,
+                "status": "Approved",
+            }
+        )
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
         projects = self.projects.copy()
         milestones = self.milestones.copy()
         tasks = self.tasks.copy()
+        slots, approved, task_ids = (
+            self.slots.copy(),
+            self.approved_tasks.copy(),
+            self.task_ids.copy(),
+        )
         try:
             yield
         except Exception:
             self.projects, self.milestones, self.tasks = projects, milestones, tasks
+            self.slots, self.approved_tasks, self.task_ids = slots, approved, task_ids
             raise
 
 

@@ -7,7 +7,7 @@ Templates are checked for internal names before the user's own names are filled 
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from zoneinfo import ZoneInfo
@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from metanoia_ai.domain.assistant_tools import SmalltalkKind, ToolName
 from metanoia_ai.domain.briefing_text import duration
 from metanoia_ai.domain.forbidden_terms import InternalNameError, has_internal_name
-from metanoia_ai.domain.models import Language
+from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.reshuffle import Choice, Why
 from metanoia_ai.domain.spoken_period import SpokenPeriod
 
@@ -71,6 +71,7 @@ class TimedLine:
 
     title: str
     at: datetime
+    all_day: bool = False
 
 
 def word_count(text: str) -> int:
@@ -221,11 +222,29 @@ PERIOD_NAMES = {
 
 
 def schedule_text(
-    period: SpokenPeriod, items: Sequence[TimedLine], zone: ZoneInfo, lang: Language
+    period: SpokenPeriod,
+    items: Sequence[TimedLine],
+    zone: ZoneInfo,
+    lang: Language,
+    *,
+    date_window: TimeRange | None = None,
+    week: bool = False,
 ) -> str:
     """The first items of the period with their start time, then "and N more"."""
     vi = lang is Language.VI
     when = PERIOD_NAMES[period][0 if vi else 1]
+    if date_window is not None:
+        first = date_window.start.astimezone(zone).date()
+        last = (date_window.end.astimezone(zone) - timedelta(days=1)).date()
+        when = (
+            (
+                f"Tuần {first:%d/%m}–{last:%d/%m/%Y}"
+                if vi
+                else f"The week {first:%b %d}–{last:%b %d, %Y}"
+            )
+            if week
+            else (f"Ngày {first:%d/%m/%Y}" if vi else f"On {first:%b %d, %Y}")
+        )
     if not items:
         template = (
             "{when} bạn chưa có lịch nào."
@@ -234,7 +253,18 @@ def schedule_text(
         )
         return _say(template, when=when)
     lines = [
-        f"{spoken_time(i.at.astimezone(zone), lang)} {short_name(i.title)}"
+        " ".join(
+            filter(
+                None,
+                (
+                    f"{i.at.astimezone(zone):%d/%m}" if week else "",
+                    ("cả ngày" if vi else "all day")
+                    if i.all_day
+                    else spoken_time(i.at.astimezone(zone), lang),
+                    short_name(i.title),
+                ),
+            )
+        )
         for i in items[:SCHEDULE_ITEMS]
     ]
     template = (
@@ -754,9 +784,9 @@ def timer_without_slot_text(lang: Language) -> str:
 
 def unsupported_text(lang: Language) -> str:
     return _say(
-        "Mình chưa làm được việc này. Tạo, sửa hay xoá thì bạn làm trên màn hình nhé."
+        "Mình chưa hiểu hoặc chưa hỗ trợ yêu cầu này. Bạn có thể hỏi mình làm được gì."
         if lang is Language.VI
-        else "I can't do that yet. Please create, change or delete things on the screen."
+        else "I couldn't understand that request or can't do it yet. You can ask what I can do."
     )
 
 
@@ -777,11 +807,12 @@ def smalltalk_text(kind: SmalltalkKind, lang: Language) -> str:
             )
         case SmalltalkKind.HELP:
             text = (
-                "Bạn có thể hỏi mình về lịch hôm nay, deadline gấp, "
-                "tiến độ dự án hay giờ làm việc hiệu quả."
+                "Mình có thể xem lịch, thêm, đổi giờ hoặc xóa cuộc hẹn cá nhân "
+                "và đề xuất dời việc khi chèn việc gấp. "
+                "Bạn xác nhận trước khi mình lưu thay đổi."
                 if vi
-                else "You can ask me about today's plan, urgent deadlines, "
-                "project progress or your best working hours."
+                else "I can show your calendar, add, move or delete personal appointments, "
+                "and suggest moving work to fit an urgent item. You confirm before changes are saved."
             )
     return _say(text)
 

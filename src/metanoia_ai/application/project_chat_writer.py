@@ -40,6 +40,7 @@ from metanoia_ai.domain.project_breakdown import (
     resolve_deadlines,
 )
 from metanoia_ai.domain.project_chat_context import MAX_DIGEST_CHARS
+from metanoia_ai.domain.project_context import ConfirmedFact, ContextTopic
 from metanoia_ai.domain.project_discussion import (
     MAX_REPLY_CHARS,
     DiscussionNotes,
@@ -51,11 +52,11 @@ from metanoia_ai.domain.project_discussion import (
 from metanoia_ai.domain.task_breakdown import BadDraftError, ReplyKind
 from metanoia_ai.prompts import load_prompt
 
-PROMPT_VERSION = "project_breakdown_v5"  # v5: updates hold only new work (FR-08b-9)
+PROMPT_VERSION = "project_breakdown_v6"  # Adds project-level user confirmations.
 # Added after the main prompt only when the message has documents (FR-08b-2 #15),
 # so a chat without documents sends exactly the v2 prompt (AC8).
 DOCUMENTS_PROMPT_VERSION = "project_documents_v2"  # v2: spreadsheets (FR-08b-10)
-DISCUSS_PROMPT_VERSION = "project_discuss_v3"
+DISCUSS_PROMPT_VERSION = "project_discuss_v4"
 LANGUAGE_NAMES = {Language.VI: "Vietnamese", Language.EN: "English"}
 # FR-08b-3: the button that turns the discussion into a plan (named in the prompt).
 PLAN_BUTTON = {Language.VI: "Lên kế hoạch", Language.EN: "Plan"}
@@ -100,6 +101,11 @@ class ProjectAnswer(BaseModel):
     reminders: list[str]
 
 
+class CorrectionAnswer(BaseModel):
+    topic: ContextTopic
+    quote: str
+
+
 class DiscussAnswer(BaseModel):
     """FR-08b-3: the JSON shape of a discussion answer. No milestones, no tasks."""
 
@@ -119,6 +125,7 @@ class ProjectUpdateAnswer(BaseModel):
 
 class PersonalDiscussAnswer(DiscussAnswer):
     project_updates: list[ProjectUpdateAnswer]
+    correction: CorrectionAnswer | None = None
 
 
 def answer_schema(domain_ids: Sequence[UUID]) -> dict[str, Any]:
@@ -151,6 +158,7 @@ class PromptProject:
     confirmed_requirements: tuple[str, ...] = ()
     planning_context: dict[str, object] | None = None
     preliminary: bool = False
+    confirmed: tuple[ConfirmedFact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -194,6 +202,10 @@ def project_to_json(project: PromptProject) -> dict[str, object]:
         data["confirmed_requirements"] = list(project.confirmed_requirements)
     if project.planning_context is not None:
         data["planning_context"] = project.planning_context
+    if project.confirmed:
+        data["user_confirmed_context"] = {
+            fact.topic.value: fact.statement for fact in project.confirmed
+        }
     return data
 
 
@@ -346,6 +358,7 @@ class ProjectReply:
     text: str
     draft: ProjectDraft | None  # None for a question; deadlines filled, no duplicates
     notes: DiscussionNotes | None = None  # FR-08b-3: set only for a discussion answer
+    correction: ConfirmedFact | None = None
 
 
 @dataclass(frozen=True)
@@ -462,25 +475,30 @@ def check_discuss_answer(
         )
     except BadDraftError as error:
         raise BadAnswerError(str(error)) from error
+    correction = None
     if update_source is not None:
         try:
-            candidates = PersonalDiscussAnswer.model_validate_json(text).project_updates
+            personal = PersonalDiscussAnswer.model_validate_json(text)
         except ValidationError:
-            candidates = []
-        notes = replace(
-            notes,
-            questions=notes.questions[:2]
-            if not notes.ready_to_plan
-            else notes.questions,
-            project_updates=checked_project_updates(
-                (
-                    ProjectUpdate(item.field, item.value, item.evidence)
-                    for item in candidates
+            personal = None
+        if not notes.ready_to_plan:
+            notes = replace(notes, questions=notes.questions[:2])
+        if personal is not None:
+            notes = replace(
+                notes,
+                project_updates=checked_project_updates(
+                    (
+                        ProjectUpdate(item.field, item.value, item.evidence)
+                        for item in personal.project_updates
+                    ),
+                    update_source,
                 ),
-                update_source,
-            ),
-        )
-    return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes)
+            )
+            if personal.correction is not None:
+                quote = personal.correction.quote.strip()
+                if 1 <= len(quote) <= 400 and quote in update_source:
+                    correction = ConfirmedFact(personal.correction.topic, quote)
+    return ProjectReply(ReplyKind.QUESTION, language, reply, None, notes, correction)
 
 
 def retry_hint(reason: str) -> str:

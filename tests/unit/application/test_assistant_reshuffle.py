@@ -337,3 +337,31 @@ def test_the_local_router_never_answers_schedule_changes(text: str) -> None:
     from tests.unit.domain.test_local_router import SETTINGS as LOCAL
 
     assert local_choice(ROUTER, text, False, LOCAL) is None
+
+
+@pytest.mark.parametrize("day", ["ngày 2 tháng 11", "02/11"])
+def test_insert_block_on_explicit_date_keeps_exact_times(day):
+    use_case, quota, _ = with_calendar(
+        slots=(
+            slot(1, at(8, days=3), at(9, 57, days=3)),
+            slot(2, at(13, days=3), at(14, 57, days=3)),
+        )
+    )
+    turn = ask(use_case, f"Chèn việc gấp Gặp khách hàng {day} từ 08:00 đến 09:57.")
+
+    assert turn.kind is TurnKind.CONFIRM
+    preview = turn.action.preview
+    assert preview.title == "Gặp khách hàng"
+    assert preview.plan.block.start == at(8, days=3)
+    assert preview.plan.block.end == at(9, 57, days=3)
+    assert [move.slot_id.int for move in preview.plan.moves] == [1]
+    assert charged(quota) == 3
+
+
+def test_insert_block_rejects_invalid_explicit_date_without_preview():
+    use_case, _, _ = with_calendar()
+    turn = ask(
+        use_case, "Chèn việc gấp Gặp khách hàng ngày 31 tháng 11 từ 08:00 đến 09:57."
+    )
+    assert turn.kind is TurnKind.CLARIFY
+    assert turn.action is None

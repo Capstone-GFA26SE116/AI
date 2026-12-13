@@ -24,6 +24,12 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectDraft,
     ProjectNumbers,
 )
+from metanoia_ai.domain.project_chat_context import ContextEntry
+from metanoia_ai.domain.project_context import (
+    CONTEXT_VERSION,
+    ConfirmedFact,
+    ContextTopic,
+)
 from metanoia_ai.domain.project_discussion import (
     DiscussionNotes,
     ProjectUpdate,
@@ -43,6 +49,9 @@ from metanoia_ai.infrastructure.db.project_chat_repository import (
     to_document,
     to_message,
     to_project,
+)
+from metanoia_ai.infrastructure.db.project_context_repository import (
+    SqlProjectContextStore,
 )
 
 DESIGN = UUID(int=1)
@@ -351,6 +360,19 @@ def test_add_message_saves_notes_in_proposal_json():
     assert message.notes == NOTES and message.draft is None
 
 
+def test_user_confirmation_uses_the_sender_allowed_by_proposal_constraint():
+    session = AddMessageSession()
+    fact = ConfirmedFact(ContextTopic.SCOPE, "Dự án chỉ làm bản web.")
+    asyncio.run(SqlProjectContextStore(session).record(uuid4(), uuid4(), fact))
+
+    assert session.params["sender"] == "AI"
+    assert json.loads(session.params["proposal"]) == {
+        "version": CONTEXT_VERSION,
+        "topic": "scope",
+        "statement": fact.statement,
+    }
+
+
 def test_add_message_refuses_a_draft_and_notes_together():
     repo = sql.SqlProjectChatRepository(AddMessageSession())
     with pytest.raises(ValueError):
@@ -394,3 +416,31 @@ def test_proposal_json_preserves_confirmed_scope_update():
     )
     notes = DiscussionNotes((), (), (), True, project_updates=(update,))
     assert proposal_from_json(notes_to_json(notes)) == (None, notes)
+
+
+def test_explicit_chat_memory_uses_a_separate_version_from_confirmed_context():
+    user_id, project_id = uuid4(), uuid4()
+    entry = ContextEntry("decision:scope", "Scope", "No payments")
+    insert = AddMessageSession()
+    asyncio.run(
+        SqlProjectChatRepository(insert).add_message(
+            user_id, uuid4(), ChatRole.ASSISTANT, "Saved", context_entry=entry
+        )
+    )
+    stored = insert.params["proposal"]
+    assert json.loads(stored)["version"] != CONTEXT_VERSION
+    assert proposal_from_json(stored) == (None, None)
+
+    class ReadSession:
+        async def execute(self, statement, params):
+            statement.bindparams(**params)
+            assert params["user_id"] == user_id and params["project_id"] == project_id
+            assert params["version"] == json.loads(stored)["version"]
+            assert set(statement.compile().params) == params.keys()
+            return SimpleNamespace(scalars=lambda: [stored])
+
+    assert asyncio.run(
+        SqlProjectChatRepository(ReadSession()).list_project_context(
+            user_id, project_id
+        )
+    ) == [entry]

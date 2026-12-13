@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from metanoia_ai.application.ports.schedule_repository import (
     NewProposal,
     PlanningData,
+    ScheduleAvailability,
     SubTaskToSchedule,
     TaskStatus,
     TaskToSchedule,
@@ -249,17 +250,8 @@ class SqlScheduleRepository:
         self, user_id: UUID, window_start: datetime, window_end: datetime
     ) -> PlanningData:
         user = {"user_id": user_id}
-        window = {**user, "window_start": window_start, "window_end": window_end}
         execute = self.session.execute
-
-        row = (await execute(GET_USER, user)).one()
-        hours = WorkingHours(
-            time_zone=ZoneInfo(row.TimeZone),
-            day_start=row.WorkDayStart,
-            day_end=row.WorkDayEnd,
-            works_on_weekend=row.WorksOnWeekend,
-            buffer_minutes=row.DefaultBufferMinutes,
-        )
+        availability = await self.get_availability(user_id, window_start, window_end)
 
         subtasks: dict[UUID, list[SubTaskToSchedule]] = {}
         for s in await execute(GET_SUBTASKS, user):
@@ -301,11 +293,40 @@ class SqlScheduleRepository:
             for t in await execute(GET_TASKS, user)
         )
 
-        connection = (await execute(GET_CONNECTION_STATUS, user)).scalar_one_or_none()
         return PlanningData(
-            hours=hours,
+            hours=availability.hours,
             tasks=tasks,
             k_by_domain={r.DomainId: r.KBias for r in await execute(GET_K_BIAS, user)},
+            productive_scores=availability.productive_scores,
+            fixed_tasks=availability.fixed_tasks,
+            calendar_events=availability.calendar_events,
+            calendar_synced=availability.calendar_synced,
+            approved_slots=availability.approved_slots,
+            recent_sessions=tuple(
+                TimeRange(r.StartedAt, r.EndedAt)
+                for r in await execute(
+                    GET_RECENT_SESSIONS,
+                    {**user, "since": window_start - timedelta(days=LOOKBACK_DAYS)},
+                )
+            ),
+        )
+
+    async def get_availability(
+        self, user_id: UUID, window_start: datetime, window_end: datetime
+    ) -> ScheduleAvailability:
+        user = {"user_id": user_id}
+        window = {**user, "window_start": window_start, "window_end": window_end}
+        execute = self.session.execute
+        row = (await execute(GET_USER, user)).one()
+        connection = (await execute(GET_CONNECTION_STATUS, user)).scalar_one_or_none()
+        return ScheduleAvailability(
+            hours=WorkingHours(
+                time_zone=ZoneInfo(row.TimeZone),
+                day_start=row.WorkDayStart,
+                day_end=row.WorkDayEnd,
+                works_on_weekend=row.WorksOnWeekend,
+                buffer_minutes=row.DefaultBufferMinutes,
+            ),
             productive_scores={
                 r.HourOfDay: r.Score for r in await execute(GET_PRODUCTIVE_HOURS, user)
             },
@@ -327,13 +348,6 @@ class SqlScheduleRepository:
             approved_slots=tuple(
                 TimeRange(r.StartTime, r.EndTime)
                 for r in await execute(GET_APPROVED_SLOTS, window)
-            ),
-            recent_sessions=tuple(
-                TimeRange(r.StartedAt, r.EndedAt)
-                for r in await execute(
-                    GET_RECENT_SESSIONS,
-                    {**user, "since": window_start - timedelta(days=LOOKBACK_DAYS)},
-                )
             ),
         )
 

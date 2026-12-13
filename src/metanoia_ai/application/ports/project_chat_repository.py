@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from metanoia_ai.application.ports.chat_repository import ChatRole
 from metanoia_ai.domain.project_breakdown import ProjectDraft, ProjectNumbers
+from metanoia_ai.domain.project_chat_context import ContextEntry
 from metanoia_ai.domain.project_discussion import DiscussionNotes
 
 # Project.Status values that mean the project is closed (#28).
@@ -72,6 +73,7 @@ class ProjectChatMessage:
     draft: SavedProjectDraft | None = None  # AI drafts only
     is_applied: bool = False
     notes: DiscussionNotes | None = None  # FR-08b-3: AI discussion answers only
+    context_entry: ContextEntry | None = None  # receipt of an explicit command
 
 
 @dataclass(frozen=True)
@@ -80,6 +82,16 @@ class ExistingWork:
 
     milestone_titles: tuple[str, ...]
     task_titles: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RevisionTask:
+    task_id: UUID
+    title: str
+    task_type: str
+    status: str
+    deadline: datetime | None
+    scheduled_until: tuple[datetime, ...]
 
 
 @dataclass(frozen=True)
@@ -225,8 +237,15 @@ class ProjectChatRepository(Protocol):
         content: str,
         draft: SavedProjectDraft | None = None,
         notes: DiscussionNotes | None = None,
+        context_entry: ContextEntry | None = None,
     ) -> ProjectChatMessage:
-        """At most one of `draft` / `notes`, and only on an AI message."""
+        """At most one structured payload, and only on an AI message."""
+        ...
+
+    async def list_project_context(
+        self, user_id: UUID, project_id: UUID
+    ) -> list[ContextEntry]:
+        """Latest confirmed entries across this user's project chats, newest first."""
         ...
 
     async def get_document(
@@ -257,6 +276,12 @@ class ProjectChatRepository(Protocol):
 
     async def existing_work(self, user_id: UUID, project_id: UUID) -> ExistingWork:
         """Every milestone and task title of the project, newest first."""
+        ...
+
+    async def revision_tasks(
+        self, user_id: UUID, project_id: UUID
+    ) -> list[RevisionTask]:
+        """Read task states and live slot end times for a project revision preview."""
         ...
 
     async def next_milestone_order(self, user_id: UUID, project_id: UUID) -> int:

@@ -17,7 +17,9 @@ Gọi `GET /profile/work-profile?days=90` qua AI client hiện có khi mở tran
 | Thiết lập lịch | `settings`, `breaks`, `productive_hours` | `settings` có múi giờ, giờ bắt đầu/kết thúc, cờ làm cuối tuần và số phút đệm sau việc. `breaks` là giờ nghỉ trong cấu hình xếp lịch. `productive_hours.blocks` là lựa chọn lúc onboarding. `top_hours` và `hours` lấy từ hồ sơ giờ hiệu quả hiện tại. |
 | Cập nhật gần nhất | `latest_update` | Hiện công việc, thời lượng và thời điểm cập nhật. K trước/sau nằm trong chi tiết. Lần cập nhật có thể nằm ngoài khoảng đang xem. Nếu `task_title` là `null`, hiện tên loại việc và bỏ liên kết task. |
 
-**Nhãn nguồn.** `productive_hours.hours[].source` nhận `onboarding` hoặc `learned`. Điểm theo giờ là chuỗi thập phân trong JSON. K và trung vị là số. Dùng nhãn **Bạn đã thiết lập** cho lựa chọn onboarding, **Học từ lịch sử** cho điểm `learned` và **Quan sát từ lịch sử** cho thống kê theo buổi. Bộ xếp lịch hiện dùng điểm theo giờ chung. Thống kê theo buổi của từng loại việc dành cho trang hồ sơ.
+**Nhãn nguồn.** `productive_hours.hours[].source` nhận `onboarding` hoặc `learned`. Điểm theo giờ là chuỗi thập phân trong JSON. K và trung vị là số. Dùng nhãn **Bạn đã thiết lập** cho lựa chọn onboarding, **Học từ lịch sử** cho điểm `learned` và **Quan sát từ lịch sử** cho thống kê theo buổi.
+
+**Ứng dụng khi xếp lịch cá nhân.** Gói được cấu hình học giờ hiệu quả (mặc định Premium) có thể ưu tiên buổi làm theo từng loại việc, dựa trên cùng dữ liệu 90 ngày của Work Profile. Buổi được chọn phải có ít nhất 5 phiên, hơn nửa đạt tiêu chí và tỷ lệ đạt cao nhất duy nhất. Khi thiếu mẫu hoặc bằng tỷ lệ, bộ xếp lịch dùng giờ hiệu quả chung. Nếu ưu tiên theo buổi làm giảm phần việc xếp được, hệ thống giữ phương án cơ sở. Lý do xuất hiện trong phần giải thích slot hiện có.
 
 **Giải thích số liệu.** Số phiên đạt dựa trên quy tắc FR-18 của hệ thống. Phiên có xác nhận, thuộc việc linh hoạt và đã kết thúc được tính vào mẫu. Phiên đạt khi kết thúc với lý do **Completed**, hoặc **Other** và đủ thời lượng tối thiểu theo cấu hình. Thống kê thời lượng lấy từ các cập nhật K đã ghi, dùng thời điểm cập nhật làm mốc cửa sổ.
 

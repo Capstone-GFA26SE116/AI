@@ -54,7 +54,7 @@ class SimilarTaskRepository(Protocol):
         ...
 
     async def text_search(
-        self, user_id: UUID, exclude_task_id: UUID, terms: str, limit: int
+        self, user_id: UUID, exclude_task_id: UUID | None, terms: str, limit: int
     ) -> list[PastTask]:
         """Memories whose text matches any of the terms ("a | b"), best first.
 

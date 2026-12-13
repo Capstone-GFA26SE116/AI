@@ -180,7 +180,7 @@ class DraftMilestoneResponse(BaseModel):
     key: str | None
     title: str
     reason: str | None = None  # FR-08b-8: why this stage, why here
-    deadline: date  # a day in the user's time zone, already filled (#6)
+    deadline: date | None  # null only on an undated preliminary plan
     tasks: list[DraftTaskResponse]
 
 

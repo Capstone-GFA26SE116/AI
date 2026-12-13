@@ -20,12 +20,12 @@ KEY = "fake-groq-key"
 SCHEMA = {"type": "object", "properties": {"reasons": {"type": "array"}}}
 
 
-def client(handler) -> OpenAICompatibleClient:
+def client(handler, *, timeout_seconds: float = 10) -> OpenAICompatibleClient:
     return OpenAICompatibleClient(
         "https://llm.test/v1/",
         SecretStr(KEY),
         "llama-test",
-        timeout_seconds=10,
+        timeout_seconds=timeout_seconds,
         transport=httpx.MockTransport(handler),
     )
 
@@ -74,6 +74,7 @@ def test_missing_usage_counts_zero():
         httpx.Response(500, text="oops"),
         httpx.Response(200, text="not json"),
         httpx.Response(200, json={"choices": []}),
+        httpx.Response(200, json=answer(content={"unexpected": "object"})),
     ],
 )
 def test_failures_become_llm_error_without_the_key(response, caplog):
@@ -91,6 +92,14 @@ def test_network_error_becomes_llm_error():
 
     with pytest.raises(LLMError, match="ConnectTimeout"):
         asyncio.run(client(handler).generate_json("x", SCHEMA))
+
+
+def test_fallback_request_is_cancelled_at_the_provider_deadline():
+    async def stalled(_: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+
+    with pytest.raises(LLMError, match="TimeoutError"):
+        asyncio.run(client(stalled, timeout_seconds=0.01).generate_json("x", SCHEMA))
 
 
 class Stub:
@@ -118,13 +127,17 @@ def test_uses_primary_when_it_works():
     assert secondary.calls == 0
 
 
-def test_switches_when_primary_fails():
+@pytest.mark.parametrize("reason", ["429", "503", "TimeoutError"])
+def test_switches_when_primary_fails(reason, caplog):
+    caplog.set_level(logging.INFO)
     result = asyncio.run(
         FallbackLLMClient(
-            Stub(LLMError("Gemini call failed: 429", model="gemini-test")), Stub(GROQ)
+            Stub(LLMError(f"Gemini call failed: {reason}", model="gemini-test")),
+            Stub(GROQ),
         ).generate_json("x", {})
     )
     assert result.model == "llama-test"  # AIUsageLog shows which model answered
+    assert "Fallback LLM answered (model llama-test," in caplog.text
 
 
 def test_both_fail_gives_one_llm_error():

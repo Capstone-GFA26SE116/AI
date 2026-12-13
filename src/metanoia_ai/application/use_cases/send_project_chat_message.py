@@ -18,6 +18,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
+from hashlib import sha256
+from itertools import pairwise
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -56,6 +58,11 @@ from metanoia_ai.application.project_chat_writer import (
     PromptDomain,
     PromptProject,
 )
+from metanoia_ai.application.project_planning_context import (
+    LoadProjectPlanningContext,
+    ProjectPlanningContext,
+)
+from metanoia_ai.application.project_revision_preview import PreviewProjectRevision
 from metanoia_ai.application.reason_writer import LLMCall
 from metanoia_ai.application.use_cases.propose_schedule import QuotaExceededError
 from metanoia_ai.application.use_cases.send_task_chat_message import (
@@ -83,12 +90,26 @@ from metanoia_ai.domain.project_breakdown import (
     reply_language,
     restore_client_in_notes,
 )
+from metanoia_ai.domain.project_chat_context import (
+    MAX_DECISION_CHARS,
+    MAX_DIGEST_INPUT_CHARS,
+    MAX_TOPIC_CHARS,
+    ContextCommand,
+    ContextEntry,
+    context_command,
+    context_key,
+)
+from metanoia_ai.domain.project_chat_intent import (
+    ProjectChatIntent,
+    project_chat_intent,
+)
 from metanoia_ai.domain.project_discussion import (
     ChatMode,
     DiscussionNotes,
     latest_notes,
     shorten,
 )
+from metanoia_ai.domain.task_breakdown import ReplyKind
 
 
 class _LostLastCallError(Exception):
@@ -198,6 +219,9 @@ class _Prepared:
     library: list[ProjectDocument] = field(default_factory=list)  # asked for, checked
     agreed: DiscussionNotes | None = None  # FR-08b-6: newest checklist of the chat
     earlier: list[ChatAttachment] = field(default_factory=list)  # of this chat
+    context: list[ContextEntry] = field(default_factory=list)
+    planning: ProjectPlanningContext | None = None
+    latest_draft: ProjectChatMessage | None = None
 
 
 class SendProjectChatMessage:
@@ -216,6 +240,8 @@ class SendProjectChatMessage:
         now: Callable[[], datetime],
         document_source: DocumentSource | None = None,
         document_limits: DocumentLimits = DEFAULT_DOCUMENT_LIMITS,
+        planning_context: LoadProjectPlanningContext | None = None,
+        revision_preview: PreviewProjectRevision | None = None,
     ) -> None:
         self.repo = repo
         self.quota_repo = quota_repo  # shares the repo's session
@@ -229,6 +255,8 @@ class SendProjectChatMessage:
         self.now = now
         self.quota = ChatQuota(quota_repo, now=now)
         self.documents = document_source
+        self.planning_context = planning_context
+        self.revision_preview = revision_preview
         self.limits = document_limits
 
     async def execute(
@@ -247,25 +275,116 @@ class SendProjectChatMessage:
             prepared = await self._prepare(user_id, conversation_id, attached)
         project = prepared.project
         today = self.now().astimezone(project.time_zone).date()
+        command = context_command(text)
+        if command:
+            kind, _ = command
+            if kind is ContextCommand.SHARE:
+                if len(attached.uploads) != 1 or attached.document_ids:
+                    raise InvalidMessageError(
+                        "Attach one uploaded file to share with the project."
+                    )
+            elif attached.count:
+                raise InvalidMessageError(
+                    "Send this project context command without files."
+                )
 
         # FR-08b-2: read the new documents (Backend + uploads). Errors stop here.
         new_attachments = await self._read_documents(prepared.library, attached)
+        if command:
+            return await self._save_context_command(
+                user_id,
+                conversation_id,
+                text,
+                command,
+                prepared,
+                today,
+                new_attachments,
+            )
+        if (
+            self.revision_preview is not None
+            and mode is ChatMode.DISCUSS
+            and not new_attachments
+        ):
+            async with self.repo.transaction():
+                preview = await self.revision_preview.execute(
+                    user_id, project, text, self.now()
+                )
+            if preview is not None:
+                return await self._save_turn(
+                    user_id,
+                    conversation_id,
+                    text,
+                    ProjectReply(ReplyKind.QUESTION, Language.VI, preview, None),
+                    (),
+                    prepared,
+                    today,
+                    (),
+                )
         # #35; a message with documents only takes the language of the documents.
         latest = text or "\n".join(a.extracted_text for a in new_attachments)
         brief = self._brief(prepared.history)
         if not latest and not brief:  # FR-08b-4: plan button in an empty chat
             brief = " ".join(t for t in (project.name, project.description) if t)
         language = reply_language(latest, brief)
+        intent = project_chat_intent(text)
+        if (
+            mode is ChatMode.DISCUSS
+            and intent is ProjectChatIntent.SCHEDULE
+            and not new_attachments
+        ):
+            reply = self._schedule_guidance(prepared, language)
+            return await self._save_turn(
+                user_id,
+                conversation_id,
+                text,
+                reply,
+                (),
+                prepared,
+                today,
+                new_attachments,
+            )
+        preliminary = intent is ProjectChatIntent.PRELIMINARY
+        if mode is ChatMode.DISCUSS and (
+            preliminary or intent is ProjectChatIntent.PLAN
+        ):
+            mode = ChatMode.PLAN
         if not text and new_attachments:
             text = DOCUMENTS_ONLY_TEXT[language]
         elif not text:  # FR-08b-4: the plan button, without a text
-            has_draft = any(m.draft for m in prepared.history)
+            has_draft = prepared.latest_draft is not None
             text = (UPDATE_PLAN_BUTTON if has_draft else PLAN_BUTTON)[language]
-        documents = self._prompt_documents(new_attachments, prepared.earlier, project)
+        documents = self._prompt_documents(
+            new_attachments, prepared.earlier, project, prepared.context
+        )
+        if self.planning_context is not None:
+            search_brief = " ".join(
+                part[:800] for part in (text, brief or "", project.description or "")
+            )
+            async with self.repo.transaction():
+                planning = await self.planning_context.load(
+                    user_id,
+                    self.now(),
+                    project.time_zone,
+                    project.deadline,
+                    search_brief,
+                    project.client_name,
+                )
+            prepared = replace(prepared, planning=planning)
 
         # 4. One LLM call (plus a retry), outside any transaction.
         client = project.client_name
-        prompt_project = self._prompt_project(project, prepared.work)
+        prompt_project = replace(
+            self._prompt_project(project, prepared.work),
+            confirmed_requirements=tuple(
+                mask_contact(f"{entry.label}: {entry.text}", client)
+                for entry in prepared.context
+                if entry.attachment_id is None
+            ),
+            planning_context=prepared.planning.as_prompt_data()
+            if prepared.planning
+            else None,
+            preliminary=preliminary,
+        )
         domains = self._prompt_domains(prepared.domains, prepared.k_bias)
         masked_text = mask_contact(text, client)
         agreed = mask_notes(prepared.agreed, client)  # FR-08b-6 (AC4)
@@ -298,6 +417,7 @@ class SendProjectChatMessage:
                     mask_contact(t, client) for t in prepared.work.task_titles
                 ),
                 language=language,
+                preliminary=preliminary,
             )
             result = await self.writer.write(
                 prompt_project,
@@ -314,23 +434,193 @@ class SendProjectChatMessage:
             raise AIUnavailableError(str(conversation_id))
 
         # 5. Save both messages, charge, log: all or nothing.
+        return await self._save_turn(
+            user_id,
+            conversation_id,
+            text,
+            result.reply,
+            result.calls,
+            prepared,
+            today,
+            new_attachments,
+        )
+
+    @staticmethod
+    def _schedule_guidance(prepared: _Prepared, language: Language) -> ProjectReply:
+        pending = prepared.latest_draft
+        vi = language is Language.VI
+        if pending is not None and pending.draft is not None and not pending.is_applied:
+            if prepared.project.deadline is None and any(
+                milestone.deadline is None
+                for milestone in pending.draft.draft.milestones
+            ):
+                text = (
+                    "Bản nháp còn thiếu hạn chót. Hãy lưu hạn chót dự án rồi bấm Áp dụng & xếp lịch."
+                    if vi
+                    else "Save the project deadline, then select Apply & schedule on the draft."
+                )
+            else:
+                text = (
+                    "Bạn có thể duyệt bản nháp rồi bấm Áp dụng & xếp lịch để xem các khung giờ đề xuất."
+                    if vi
+                    else "Review the draft, then select Apply & schedule to see suggested times."
+                )
+        elif prepared.work.task_titles:
+            text = (
+                "Mở Schedule & Tasks rồi chọn Auto-schedule để xem gợi ý cho những việc còn cần xếp."
+                if vi
+                else "Open Schedule & Tasks and select Auto-schedule to see suggestions for work that still needs a slot."
+            )
+        else:
+            text = (
+                "Dự án chưa có công việc để xếp. Bạn có thể nhắn “Lên kế hoạch” để tạo bản nháp trước."
+                if vi
+                else 'There is no work to schedule yet. Send "Plan this project" to create a draft first.'
+            )
+        return ProjectReply(ReplyKind.QUESTION, language, text, None)
+
+    async def _save_turn(
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        text: str,
+        reply: ProjectReply,
+        calls: Sequence[LLMCall],
+        prepared: _Prepared,
+        today: date,
+        new_attachments: Sequence[NewAttachment],
+        context_entry: ContextEntry | None = None,
+    ) -> ProjectChatTurn:
         try:
             return await self._save(
                 user_id,
                 conversation_id,
                 text,
-                self._with_truncation_warnings(result.reply, new_attachments),
-                result.calls,
+                self._with_truncation_warnings(reply, new_attachments),
+                calls,
                 prepared,
                 today,
                 new_attachments,
+                context_entry,
             )
         except (_LostLastCallError, ConversationAppliedError) as error:
             async with self.repo.transaction():
-                await self.quota.log(prepared.subscription, result.calls, charged=False)
+                await self.quota.log(prepared.subscription, calls, charged=False)
             if isinstance(error, ConversationAppliedError):
                 raise
             raise QuotaExceededError("plan limit reached") from None
+
+    async def _save_context_command(
+        self,
+        user_id: UUID,
+        conversation_id: UUID,
+        text: str,
+        command: tuple[ContextCommand, str],
+        prepared: _Prepared,
+        today: date,
+        attachments: Sequence[NewAttachment],
+    ) -> ProjectChatTurn:
+        kind, payload = command
+        calls: Sequence[LLMCall] = ()
+        language = reply_language(text, None)
+        vi = language is Language.VI
+        if kind is ContextCommand.DECISION:
+            topic, separator, decision = payload.partition("=")
+            topic, decision = topic.strip(), decision.strip()
+            if not (
+                separator
+                and 0 < len(topic) <= MAX_TOPIC_CHARS
+                and 0 < len(decision) <= MAX_DECISION_CHARS
+            ):
+                raise InvalidMessageError(
+                    "Use: Chốt: chủ đề = quyết định (or Remember: topic = decision)."
+                )
+            entry = ContextEntry(context_key("decision", topic), topic, decision)
+            reply = (
+                f"Đã lưu quyết định cho mục {topic}."
+                if vi
+                else f"Saved the decision for {topic}."
+            )
+        elif kind is ContextCommand.UNSHARE:
+            if not payload or len(payload) > 255:
+                raise InvalidMessageError(
+                    "Use: Ngừng chia sẻ file: tên file (or Unshare file: filename)."
+                )
+            entry = ContextEntry(context_key("file", payload), payload, "")
+            reply = (
+                f"Đã ngừng dùng chung bản tóm tắt của {payload}."
+                if vi
+                else f"Stopped sharing the summary of {payload}."
+            )
+        else:
+            attachment = attachments[0]
+            client = prepared.project.client_name
+            document = PromptDocument(
+                mask_contact(attachment.name, client),
+                mask_contact(attachment.extracted_text, client),
+                attachment.is_truncated,
+            )
+            key = context_key("file", attachment.name)
+            fingerprint = sha256(
+                f"digest-v1:{document.is_truncated}:{document.text}".encode()
+            ).hexdigest()
+            cached = next(
+                (
+                    entry
+                    for entry in prepared.context
+                    if entry.key == key and entry.fingerprint == fingerprint
+                ),
+                None,
+            )
+            excerpt = len(document.text) > MAX_DIGEST_INPUT_CHARS
+            if cached is None:
+                result = await self.writer.summarize_document(
+                    replace(
+                        document,
+                        text=cut_text(document.text, MAX_DIGEST_INPUT_CHARS),
+                        is_truncated=True,
+                    )
+                    if excerpt
+                    else document
+                )
+                calls = result.calls
+                if result.value is None:
+                    async with self.repo.transaction():
+                        await self.quota.log(
+                            prepared.subscription, calls, charged=False
+                        )
+                    raise AIUnavailableError(str(conversation_id))
+                digest = mask_contact(result.value, client)
+            else:
+                digest = cached.text
+            entry = ContextEntry(
+                key,
+                attachment.name,
+                digest,
+                fingerprint=fingerprint,
+            )
+            reply = (
+                f"Đã chia sẻ bản tóm tắt của {attachment.name} cho dự án."
+                if vi
+                else f"Shared the summary of {attachment.name} with the project."
+            )
+            if excerpt and not attachment.is_truncated:
+                reply += (
+                    " File dài nên bản tóm tắt dựa trên phần trích giới hạn."
+                    if vi
+                    else " The file was long, so the summary is based on an excerpt."
+                )
+        return await self._save_turn(
+            user_id,
+            conversation_id,
+            text,
+            ProjectReply(ReplyKind.QUESTION, language, reply, None),
+            calls,
+            prepared,
+            today,
+            attachments,
+            entry,
+        )
 
     def _check_input(
         self, text: str, attached: AttachedDocuments, mode: ChatMode = ChatMode.PLAN
@@ -361,6 +651,16 @@ class SendProjectChatMessage:
         library = await self._library_documents(user_id, project, attached)
         subscription = await self.quota.check_paid(user_id, "chat")
         messages = await self.repo.list_messages(user_id, conversation_id)
+        command_ids = {
+            previous.message_id
+            for previous, current in pairwise(messages)
+            if current.context_entry is not None and previous.role is ChatRole.USER
+        }
+        messages = [
+            m
+            for m in messages
+            if m.context_entry is None and m.message_id not in command_ids
+        ]
         return _Prepared(
             project=project,
             subscription=subscription,
@@ -371,6 +671,10 @@ class SendProjectChatMessage:
             library=library,
             earlier=await self.repo.list_attachments(user_id, conversation_id),
             agreed=latest_notes(m.notes for m in messages),
+            context=await self.repo.list_project_context(user_id, project.project_id),
+            latest_draft=next(
+                (m for m in reversed(messages) if m.draft is not None), None
+            ),
         )
 
     async def _library_documents(
@@ -451,12 +755,22 @@ class SendProjectChatMessage:
         new: list[NewAttachment],
         earlier: list[ChatAttachment],
         project: ChatProject,
+        context: Sequence[ContextEntry] = (),
     ) -> list[PromptDocument]:
         """This message's documents, then earlier ones newest first, until the
         budget is used (#14). Library files are left out once access is off or
         the file was deleted. Names and texts are masked (#15, AC5)."""
         kept = [(a.name, a.extracted_text, a.is_truncated) for a in new]
+        shared = {
+            entry.key: entry for entry in context if entry.attachment_id is not None
+        }
+        kept.extend((entry.label, entry.text, False) for entry in shared.values())
         for old in reversed(earlier):
+            if (
+                old.source is AttachmentSource.UPLOAD
+                and context_key("file", old.name) in shared
+            ):
+                continue
             if old.source is AttachmentSource.HUB and (
                 old.document_id is None or not project.allow_ai_documents
             ):
@@ -582,6 +896,7 @@ class SendProjectChatMessage:
         prepared: _Prepared,
         today: date,
         new_attachments: Sequence[NewAttachment] = (),
+        context_entry: ContextEntry | None = None,
     ) -> ProjectChatTurn:
         project = prepared.project
         async with self.repo.transaction():
@@ -595,6 +910,14 @@ class SendProjectChatMessage:
 
             saved_draft = None
             if reply.draft is not None:
+                deadline = project.deadline or max(
+                    (
+                        m.deadline
+                        for m in reply.draft.milestones
+                        if m.deadline is not None
+                    ),
+                    default=None,
+                )
                 numbers = project_numbers(
                     reply.draft,
                     prepared.k_bias,
@@ -604,6 +927,9 @@ class SendProjectChatMessage:
                     prepared.subscription.is_free,
                     self.daily_work_hours,
                     reply.language,
+                    available_minutes=prepared.planning.minutes_through(deadline)
+                    if prepared.planning is not None and deadline is not None
+                    else None,
                 )
                 draft = reply.draft
                 if numbers.warning:
@@ -627,8 +953,11 @@ class SendProjectChatMessage:
                 reply.text,
                 saved_draft,
                 reply.notes,
+                replace(context_entry, attachment_id=attachments[0].attachment_id)
+                if context_entry is not None and attachments
+                else context_entry,
             )
-            if not await self.quota_repo.try_charge(prepared.subscription):
+            if calls and not await self.quota_repo.try_charge(prepared.subscription):
                 raise _LostLastCallError
             await self.quota.log(prepared.subscription, calls, charged=True)
         return ProjectChatTurn(

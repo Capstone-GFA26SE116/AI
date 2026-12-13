@@ -79,6 +79,12 @@ WHY_FOCUS = (
         "{t} needs focus, so it waits for your most productive hours.",
     ),
 )
+WHY_WORK_PROFILE = (
+    (
+        "Khung này dành nhiều thời gian hơn vào buổi bạn thường làm tốt loại việc của {t}.",
+        "This slot leaves more time in the part of the day when you tend to do well at work like {t}.",
+    ),
+)
 WHY_SPREAD = (
     (
         "Mình rải việc ra các ngày để không ngày nào quá nặng.",
@@ -140,7 +146,10 @@ def _extra(facts: SlotFacts, lang: int) -> str | None:
 def _deadline(facts: SlotFacts, lang: int) -> str | None:
     if facts.spare_hours <= 0:
         return ("Xong là vừa sát hạn chót.", "It ends right before the deadline.")[lang]
-    if facts.days_to_deadline == 0:
+    if (
+        facts.days_to_deadline == 0
+        and facts.placement is not Placement.WORK_PROFILE_PERIOD
+    ):
         return (
             "Hạn chót trong ngày nên cần làm sớm.",
             "It is due the same day, so it goes early.",
@@ -164,6 +173,8 @@ def _why(facts: SlotFacts, lang: int, turn: int, title: str) -> str:
         options = WHY_BLOCKED[facts.earlier_blocked_by]
     elif facts.placement is Placement.WAITED_FOR_FOCUS_HOUR:
         options = WHY_FOCUS
+    elif facts.placement is Placement.WORK_PROFILE_PERIOD:
+        options = WHY_WORK_PROFILE
     elif facts.placement is Placement.SPREAD_OUT:
         options = WHY_SPREAD
     else:

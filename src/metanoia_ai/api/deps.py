@@ -21,6 +21,8 @@ from metanoia_ai.application.ports.account_repository import AccountRepository
 from metanoia_ai.application.ports.embedding_client import EmbeddingClient
 from metanoia_ai.application.ports.llm_client import LLMClient
 from metanoia_ai.application.project_chat_writer import ProjectChatWriter
+from metanoia_ai.application.project_planning_context import LoadProjectPlanningContext
+from metanoia_ai.application.project_revision_preview import PreviewProjectRevision
 from metanoia_ai.application.reason_writer import (
     ReasonWriter,
     SlotReasonWriter,
@@ -248,6 +250,9 @@ def get_propose_schedule(
         breaks=settings.lunch_breaks(),
         spread=settings.schedule_spread,
         max_block_minutes=settings.schedule_max_block_minutes,
+        work_profile=SqlWorkProfileRepository(session),
+        productive_learning_plans=settings.productive_learning_plans,
+        min_focus_session_minutes=settings.productive_min_session_minutes,
     )
 
 
@@ -695,6 +700,19 @@ def get_send_project_chat_message(
             max_bytes=settings.chat_document_max_file_bytes,
         ),
         document_limits=document_limits(settings),
+        planning_context=LoadProjectPlanningContext(
+            SqlScheduleRepository(session),
+            SqlSimilarTaskRepository(session),
+            default_days=settings.schedule_window_days,
+            round_minutes=settings.schedule_round_minutes,
+            productive_top_count=settings.schedule_top_productive_hours,
+            breaks=settings.lunch_breaks(),
+        ),
+        revision_preview=PreviewProjectRevision(
+            SqlProjectChatRepository(session),
+            SqlReshuffleRepository(session),
+            reshuffle_settings(settings),
+        ),
     )
 
 

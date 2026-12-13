@@ -1,6 +1,5 @@
 """Read work history and the current scheduling profile."""
 
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, time, timedelta
@@ -18,9 +17,10 @@ from metanoia_ai.application.use_cases.recompute_productive_hours import (
     UserNotFoundError,
 )
 from metanoia_ai.domain.free_time import DailyBreak
-from metanoia_ai.domain.productive_hours import is_good_session, session_hour
 from metanoia_ai.domain.schedule_duration import minutes_to_schedule
 from metanoia_ai.domain.work_profile import (
+    EMPTY_PERIOD_STATS,
+    MIN_PERIOD_SAMPLES,
     DailyRhythm,
     DurationExample,
     LearningUpdate,
@@ -28,14 +28,12 @@ from metanoia_ai.domain.work_profile import (
     SchedulingImpact,
     SchedulingSource,
     WorkDomain,
-    WorkPeriod,
     WorkPeriodStats,
     WorkSettings,
     daily_rhythm,
-    period_for_hour,
+    work_period_stats,
 )
 
-MIN_PERIOD_SAMPLES = 5
 MIN_RHYTHM_DAYS = 5
 EXAMPLE_MINUTES = 60
 
@@ -95,23 +93,9 @@ class GetWorkProfile:
             for domain in await self.repo.domains(user_id, since, until)
         )
         sessions = await self.repo.sessions(user_id, since, until, domain_id)
-        counts: Counter[tuple[UUID, WorkPeriod]] = Counter()
-        successful: Counter[tuple[UUID, WorkPeriod]] = Counter()
-        for session_domain, session in sessions:
-            period = period_for_hour(session_hour(session.started_at, zone))
-            key = (session_domain, period)
-            counts[key] += 1
-            successful[key] += is_good_session(session, self.min_session_minutes)
-
+        stats = work_period_stats(sessions, zone, self.min_session_minutes)
         periods = {
-            domain.domain_id: tuple(
-                WorkPeriodStats(
-                    period,
-                    counts[domain.domain_id, period],
-                    successful[domain.domain_id, period],
-                )
-                for period in WorkPeriod
-            )
+            domain.domain_id: stats.get(domain.domain_id, EMPTY_PERIOD_STATS)
             for domain in domains
             if domain_id is None or domain.domain_id == domain_id
         }

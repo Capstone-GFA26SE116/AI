@@ -14,7 +14,8 @@ FR-10c (both off by default, turned on by the use case from config):
 - max_block_minutes: a unit longer than this is cut into even blocks first.
 - spread: each block goes to the day with the least work so far (the deadline
   day last), and two back-to-back slots avoid the same task, then the same
-  project, then the same kind of work. Inside the chosen day the old rules apply.
+  project, then the same kind of work. Prefer blocks that spend more minutes in
+  productive hours.
 """
 
 import math
@@ -174,6 +175,7 @@ def plan_schedule(
     spread: bool = False,
     max_block_minutes: int | None = None,
     existing_load: Mapping[date, int] | None = None,
+    preferred_hours_by_domain: Mapping[UUID, frozenset[int]] | None = None,
 ) -> PlanResult:
     """Place each task (all its units), in order, into the free time that is left.
 
@@ -201,6 +203,12 @@ def plan_schedule(
             continue
 
         task_state = state.copy() if state else None
+        domain_id = task_units[0].domain_id
+        preferred_hours = (
+            preferred_hours_by_domain.get(domain_id, frozenset())
+            if preferred_hours_by_domain and domain_id is not None
+            else frozenset()
+        )
         task_slots, gaps_left, complete = place_task(
             task_units,
             gaps,
@@ -211,8 +219,11 @@ def plan_schedule(
             min_chunk_minutes=min_chunk_minutes,
             max_block_minutes=max_block_minutes,
             spread=task_state,
+            preferred_hours=preferred_hours,
         )
-        if not complete and (productive_hours or task_state is not None):
+        if not complete and (
+            productive_hours or preferred_hours or task_state is not None
+        ):
             # Waiting for a focus hour or spreading can leave no room for the next
             # part before the deadline. Try again: earliest free time only (FR-10c).
             task_state = state.copy() if state else None
@@ -276,6 +287,7 @@ def place_task(
     min_chunk_minutes: int,
     max_block_minutes: int | None = None,
     spread: Spread | None = None,
+    preferred_hours: frozenset[int] = frozenset(),
 ) -> tuple[list[PlannedSlot], list[TimeRange], bool]:
     """Try to place every unit of one task, one after another.
 
@@ -293,7 +305,14 @@ def place_task(
         for size in sizes:
             block = replace(unit, minutes=size)
             usable = after(gaps, earliest)
-            found = whole(block, usable, hours.time_zone, productive_hours, spread)
+            found = whole(
+                block,
+                usable,
+                hours.time_zone,
+                productive_hours,
+                spread,
+                preferred_hours,
+            )
             if found is None:
                 pieces, missing = split(block, usable, min_chunk_minutes)
                 placement = Placement.EARLIEST_FREE  # parts fill free time in order
@@ -345,16 +364,48 @@ def whole(
     time_zone: ZoneInfo,
     productive_hours: frozenset[int],
     spread: Spread | None = None,
+    preferred_hours: frozenset[int] = frozenset(),
 ) -> tuple[list[TimeRange], Placement] | None:
     """The unit in one piece and how its start was chosen, or None if it fits nowhere."""
     if spread is None:
         found = find_start(unit, gaps, time_zone, productive_hours)
     else:
-        found = find_spread_start(unit, gaps, time_zone, productive_hours, spread)
+        found = find_spread_start(
+            unit, gaps, time_zone, productive_hours, spread, preferred_hours
+        )
     if found is None:
         return None
     start, placement = found
-    return [TimeRange(start, start + timedelta(minutes=unit.minutes))], placement
+    length = timedelta(minutes=unit.minutes)
+    if spread is not None and preferred_hours:
+        baseline = find_spread_start(unit, gaps, time_zone, productive_hours, spread)
+        if baseline is not None and minutes_in_hours(
+            start, length, time_zone, preferred_hours
+        ) > minutes_in_hours(baseline[0], length, time_zone, preferred_hours):
+            placement = Placement.WORK_PROFILE_PERIOD
+    elif preferred_hours:
+        earlier_day = local_date(start, time_zone)
+        preferred_starts = (
+            candidate
+            for gap in gaps
+            if local_date(gap.start, time_zone) == earlier_day
+            for candidate in productive_starts(gap, time_zone, preferred_hours)
+            if candidate + length <= min(gap.end, unit.deadline)
+        )
+        preferred = min(
+            preferred_starts,
+            key=lambda candidate: (
+                -minutes_in_hours(candidate, length, time_zone, preferred_hours),
+                -minutes_in_hours(candidate, length, time_zone, productive_hours),
+                candidate,
+            ),
+            default=start,
+        )
+        if minutes_in_hours(
+            preferred, length, time_zone, preferred_hours
+        ) > minutes_in_hours(start, length, time_zone, preferred_hours):
+            start, placement = preferred, Placement.WORK_PROFILE_PERIOD
+    return [TimeRange(start, start + length)], placement
 
 
 def split(
@@ -424,30 +475,34 @@ def find_spread_start(
     time_zone: ZoneInfo,
     productive_hours: frozenset[int],
     spread: Spread,
+    preferred_hours: frozenset[int] = frozenset(),
 ) -> tuple[datetime, Placement] | None:
     """FR-10c: like `find_start`, but pick the day with the least work first.
 
     Order: not the deadline day → least work that day → no clash with the slot
-    next to it → inside a focus hour → earliest. SPREAD_OUT when the old rules
+    next to it → work profile period → general productive hours → earliest.
+    SPREAD_OUT when the old rules
     (`find_start`) would have picked another time.
     """
     length = timedelta(minutes=unit.minutes)
     deadline_day = local_date(unit.deadline, time_zone)
     candidates = []
+    candidate_hours = productive_hours | preferred_hours
     for gap in gaps:
-        for start in {gap.start, *productive_starts(gap, time_zone, productive_hours)}:
+        for start in {gap.start, *productive_starts(gap, time_zone, candidate_hours)}:
             if start + length <= min(gap.end, unit.deadline):
                 candidates.append(start)
     if not candidates:
         return None
 
-    def rank(start: datetime) -> tuple[bool, int, int, bool, datetime]:
+    def rank(start: datetime) -> tuple[bool, int, int, int, int, datetime]:
         day = local_date(start, time_zone)
         return (
             day == deadline_day,
             spread.load.get(day, 0),
             spread.clash(start, start + length, unit),
-            start.astimezone(time_zone).hour not in productive_hours,
+            -minutes_in_hours(start, length, time_zone, preferred_hours),
+            -minutes_in_hours(start, length, time_zone, productive_hours),
             start,
         )
 
@@ -462,6 +517,20 @@ def find_spread_start(
     if same_day and in_focus_hour and spread.clash(chosen, chosen + length, unit) == 0:
         return chosen, Placement.WAITED_FOR_FOCUS_HOUR
     return chosen, Placement.SPREAD_OUT
+
+
+def minutes_in_hours(
+    start: datetime, length: timedelta, time_zone: ZoneInfo, hours: frozenset[int]
+) -> int:
+    local_start = start.astimezone(time_zone)
+    end = local_start + length
+    minutes = 0
+    for hour in hours:
+        hour_start = local_start.replace(hour=hour, minute=0, second=0, microsecond=0)
+        minutes += minutes_between(
+            max(local_start, hour_start), min(end, hour_start + timedelta(hours=1))
+        )
+    return minutes
 
 
 def productive_starts(

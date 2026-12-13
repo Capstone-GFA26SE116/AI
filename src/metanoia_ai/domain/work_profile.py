@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
+from fractions import Fraction
 from statistics import median
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from metanoia_ai.domain.free_time import TimeRange
+from metanoia_ai.domain.productive_hours import (
+    FocusSample,
+    is_good_session,
+    session_hour,
+)
+
+WORK_PROFILE_DEFAULT_DAYS = 90
+MIN_PERIOD_SAMPLES = 5
 
 
 class WorkPeriod(StrEnum):
@@ -54,6 +64,50 @@ class WorkPeriodStats:
     period: WorkPeriod
     sessions: int
     successful_sessions: int
+
+
+EMPTY_PERIOD_STATS = tuple(WorkPeriodStats(period, 0, 0) for period in WorkPeriod)
+
+
+def work_period_stats(
+    sessions: Iterable[tuple[UUID, FocusSample]],
+    zone: ZoneInfo,
+    min_session_minutes: int,
+) -> dict[UUID, tuple[WorkPeriodStats, ...]]:
+    counts: Counter[tuple[UUID, WorkPeriod]] = Counter()
+    successful: Counter[tuple[UUID, WorkPeriod]] = Counter()
+    domains = set()
+    for domain_id, session in sessions:
+        domains.add(domain_id)
+        key = domain_id, period_for_hour(session_hour(session.started_at, zone))
+        counts[key] += 1
+        successful[key] += is_good_session(session, min_session_minutes)
+    return {
+        domain_id: tuple(
+            WorkPeriodStats(
+                period, counts[domain_id, period], successful[domain_id, period]
+            )
+            for period in WorkPeriod
+        )
+        for domain_id in domains
+    }
+
+
+def preferred_work_hours(stats: Iterable[WorkPeriodStats]) -> frozenset[int]:
+    """Hours in the unique best period with enough samples and a majority of good sessions."""
+    rates = {
+        sample.period: Fraction(sample.successful_sessions, sample.sessions)
+        for sample in stats
+        if sample.sessions >= MIN_PERIOD_SAMPLES
+        and 2 * sample.successful_sessions > sample.sessions
+    }
+    if not rates:
+        return frozenset()
+    highest = max(rates.values())
+    winners = [period for period, rate in rates.items() if rate == highest]
+    if len(winners) != 1:
+        return frozenset()
+    return frozenset(hour for hour in range(24) if period_for_hour(hour) == winners[0])
 
 
 @dataclass(frozen=True)

@@ -39,6 +39,9 @@ How to read the facts:
   - earliest_free: this is the earliest free time that fits.
   - waited_for_focus_hour: there was free time earlier, but this is one of their
     most focused hours, so the task waits for it.
+  - work_profile_period: recent focus sessions favor this part of the day for
+    this type of work. Explain that preference without claiming it is their best
+    hour for every task.
   - spread_out: there was free time earlier, but the work is spread over the days
     so no day gets too heavy, or it switches to a different job so they do not
     work on the same thing for too long.

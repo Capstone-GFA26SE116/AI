@@ -106,6 +106,7 @@ from metanoia_ai.domain.productive_hours import (
     HourScore,
     OnboardingBlock,
 )
+from metanoia_ai.domain.project_chat_context import MAX_CONTEXT_ITEMS, ContextEntry
 from metanoia_ai.domain.project_discussion import DiscussionNotes
 from metanoia_ai.domain.similar_tasks import WORD, PastSession, PastTask
 from metanoia_ai.domain.task_breakdown import Subtask
@@ -880,17 +881,45 @@ class FakeProjectChatRepository:
         content: str,
         draft: SavedProjectDraft | None = None,
         notes: DiscussionNotes | None = None,
+        context_entry: ContextEntry | None = None,
     ) -> ProjectChatMessage:
         chat = self._own_chat(user_id, conversation_id)
         assert chat is not None, "message for a chat of another user"
-        if (draft or notes) is not None and role is not ChatRole.ASSISTANT:
+        if (
+            draft or notes or context_entry
+        ) is not None and role is not ChatRole.ASSISTANT:
             raise ValueError("only AI messages have a draft (DB CHECK)")
         assert draft is None or notes is None, "one ProposalJson per message"
         message = ProjectChatMessage(
-            uuid4(), role, content, self._tick(), draft, notes=notes
+            uuid4(),
+            role,
+            content,
+            self._tick(),
+            draft,
+            notes=notes,
+            context_entry=context_entry,
         )
         chat.messages.append(message)
         return message
+
+    async def list_project_context(
+        self, user_id: UUID, project_id: UUID
+    ) -> list[ContextEntry]:
+        if not self._owns_project(user_id, project_id):
+            return []
+        messages = [
+            m
+            for chat in self.chats.values()
+            if chat.conversation.project_id == project_id
+            for m in chat.messages
+            if m.context_entry is not None
+        ]
+        latest: dict[str, ContextEntry] = {}
+        for message in sorted(messages, key=lambda m: m.created_at, reverse=True):
+            entry = message.context_entry
+            assert entry is not None
+            latest.setdefault(entry.key, entry)
+        return [entry for entry in latest.values() if entry.text][:MAX_CONTEXT_ITEMS]
 
     async def get_document(
         self, user_id: UUID, document_id: UUID

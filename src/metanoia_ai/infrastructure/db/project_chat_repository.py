@@ -33,6 +33,7 @@ from metanoia_ai.application.ports.project_chat_repository import (
     ProjectChatMessage,
     ProjectConversation,
     ProjectDocument,
+    RevisionTask,
     SavedProjectDraft,
 )
 from metanoia_ai.domain.project_breakdown import (
@@ -43,6 +44,7 @@ from metanoia_ai.domain.project_breakdown import (
     ProjectDraft,
     ProjectNumbers,
 )
+from metanoia_ai.domain.project_chat_context import MAX_CONTEXT_ITEMS, ContextEntry
 from metanoia_ai.domain.project_context import CONTEXT_VERSION
 from metanoia_ai.domain.project_discussion import (
     DiscussionNotes,
@@ -58,6 +60,7 @@ from metanoia_ai.infrastructure.db.chat_repository import (
 
 PROPOSAL_VERSION = "project_v1"  # #31: not the task chat's 1
 DISCUSS_VERSION = "project_discuss_v1"  # FR-08b-3: a checklist, never a draft
+COMMAND_CONTEXT_VERSION = "project_chat_command_v1"
 STATUS_FROM_DB = {
     "Open": ConversationStatus.OPEN,
     "Applied": ConversationStatus.APPLIED,
@@ -121,6 +124,32 @@ LIST_MESSAGES = text(
     + "'"
     + ' ORDER BY m."CreatedAt", m."Id"'
 )
+LIST_PROJECT_CONTEXT = text("""
+    WITH latest AS (
+        SELECT DISTINCT ON (m."ProposalJson"->>'key')
+               m."ProposalJson" AS entry, m."ConversationId", m."CreatedAt", m."Id"
+        FROM "ChatMessage" m
+        JOIN "ChatConversation" cv ON cv."Id" = m."ConversationId"
+        JOIN "Project" p ON p."Id" = cv."ProjectId"
+        WHERE p."Id" = :project_id AND p."UserId" = :user_id
+          AND cv."Scope" = 'Project' AND m."Sender" = 'AI'
+          AND m."ProposalJson"->>'version' = :version
+        ORDER BY m."ProposalJson"->>'key', m."CreatedAt" DESC, m."Id" DESC
+    )
+    SELECT entry::text
+    FROM latest
+    WHERE entry->>'text' <> '' AND (
+        entry->>'attachment_id' IS NULL OR EXISTS (
+            SELECT 1 FROM "ChatAttachment" a
+            JOIN "ChatMessage" source ON source."Id" = a."MessageId"
+            WHERE a."Id" = CAST(entry->>'attachment_id' AS uuid)
+              AND a."Source" = 'Upload' AND source."Sender" = 'User'
+              AND source."ConversationId" = latest."ConversationId"
+        )
+    )
+    ORDER BY "CreatedAt" DESC, "Id" DESC
+    LIMIT :limit
+""")
 LATEST_DRAFT = text(
     MESSAGE_COLUMNS
     # FR-08b-3: checklists share the column, so match the draft version.
@@ -187,6 +216,20 @@ ACTIVE_DOMAINS = text("""
 
 GET_K_BIASES = text("""
     SELECT "DomainId", "KBias" FROM "UserDomainProfile" WHERE "UserId" = :user_id
+""")
+
+REVISION_TASKS = text("""
+    SELECT t."Id", t."Title", t."TaskType", t."Status", t."Deadline",
+           ARRAY(
+               SELECT s."EndTime" FROM "ScheduleSlot" s
+               WHERE s."TaskId" = t."Id"
+                 AND s."Status" IN ('Approved', 'Due', 'InProgress', 'Overrun')
+               ORDER BY s."EndTime"
+           ) AS "ScheduledUntil"
+    FROM "Task" t
+    JOIN "Project" p ON p."Id" = t."ProjectId"
+    WHERE p."Id" = :project_id AND p."UserId" = :user_id
+    ORDER BY t."Title", t."Id"
 """)
 
 # Milestone has no CreatedAt: the highest OrderIndex is the newest.
@@ -375,7 +418,7 @@ def proposal_from_json(
     if not raw:
         return None, None
     data = json.loads(raw)
-    if data.get("version") == CONTEXT_VERSION:
+    if data.get("version") in (CONTEXT_VERSION, COMMAND_CONTEXT_VERSION):
         return None, None
     if data.get("version") == DISCUSS_VERSION:
         return None, notes_from_json(data)
@@ -484,6 +527,7 @@ def to_conversation(row: Row) -> ProjectConversation:
 
 def to_message(row: Row) -> ProjectChatMessage:
     draft, notes = proposal_from_json(row.ProposalJson)
+    context_entry = context_from_json(row.ProposalJson) if row.ProposalJson else None
     return ProjectChatMessage(
         message_id=row.Id,
         role=ROLE_FROM_DB[row.Sender],
@@ -492,6 +536,21 @@ def to_message(row: Row) -> ProjectChatMessage:
         draft=draft,
         is_applied=row.IsApplied or was_applied(row.ProposalJson),
         notes=notes,
+        context_entry=context_entry,
+    )
+
+
+def context_from_json(raw: str) -> ContextEntry | None:
+    data = json.loads(raw)
+    if data.get("version") != COMMAND_CONTEXT_VERSION:
+        return None
+    attachment_id = data.get("attachment_id")
+    return ContextEntry(
+        data["key"],
+        data["label"],
+        data["text"],
+        UUID(attachment_id) if attachment_id else None,
+        data.get("fingerprint"),
     )
 
 
@@ -563,14 +622,29 @@ class SqlProjectChatRepository:
         content: str,
         draft: SavedProjectDraft | None = None,
         notes: DiscussionNotes | None = None,
+        context_entry: ContextEntry | None = None,
     ) -> ProjectChatMessage:
-        if draft is not None and notes is not None:
-            raise ValueError("a message has a draft or a checklist, not both")
+        if sum(value is not None for value in (draft, notes, context_entry)) > 1:
+            raise ValueError("a message has only one structured payload")
         proposal = None
         if draft is not None:
             proposal = draft_to_json(draft)
         elif notes is not None:
             proposal = notes_to_json(notes)
+        elif context_entry is not None:
+            proposal = json.dumps(
+                {
+                    "version": COMMAND_CONTEXT_VERSION,
+                    "key": context_entry.key,
+                    "label": context_entry.label,
+                    "text": context_entry.text,
+                    "attachment_id": str(context_entry.attachment_id)
+                    if context_entry.attachment_id
+                    else None,
+                    "fingerprint": context_entry.fingerprint,
+                },
+                ensure_ascii=False,
+            )
         params = {
             "conversation_id": conversation_id,
             "user_id": user_id,
@@ -582,8 +656,40 @@ class SqlProjectChatRepository:
         if row is None:
             raise NotOwnedError(str(conversation_id))
         return ProjectChatMessage(
-            row.Id, role, content, row.CreatedAt, draft, row.IsApplied, notes
+            row.Id,
+            role,
+            content,
+            row.CreatedAt,
+            draft,
+            row.IsApplied,
+            notes,
+            context_entry,
         )
+
+    async def list_project_context(
+        self, user_id: UUID, project_id: UUID
+    ) -> list[ContextEntry]:
+        params = {
+            "project_id": project_id,
+            "user_id": user_id,
+            "limit": MAX_CONTEXT_ITEMS,
+            "version": COMMAND_CONTEXT_VERSION,
+        }
+        result = await self.session.execute(LIST_PROJECT_CONTEXT, params)
+        return [entry for raw in result.scalars() if (entry := context_from_json(raw))]
+
+    async def revision_tasks(
+        self, user_id: UUID, project_id: UUID
+    ) -> list[RevisionTask]:
+        rows = await self.session.execute(
+            REVISION_TASKS, {"user_id": user_id, "project_id": project_id}
+        )
+        return [
+            RevisionTask(
+                r.Id, r.Title, r.TaskType, r.Status, r.Deadline, tuple(r.ScheduledUntil)
+            )
+            for r in rows
+        ]
 
     async def get_document(
         self, user_id: UUID, document_id: UUID

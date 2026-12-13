@@ -124,6 +124,22 @@ def test_sdk_error_becomes_llm_error_without_details():
     assert error.value.model == "gemini-flash-lite"
 
 
+def test_sdk_call_is_cancelled_at_the_provider_deadline(monkeypatch):
+    async def stalled(**kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        "metanoia_ai.infrastructure.llm.gemini_client.MIN_TIMEOUT_SECONDS", 0.01
+    )
+    sdk = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content=stalled))
+    )
+    client = GeminiClient(FAKE_KEY, "gemini-test", timeout_seconds=0.01, client=sdk)
+
+    with pytest.raises(LLMError, match="TimeoutError"):
+        asyncio.run(client.generate_json("prompt", SCHEMA))
+
+
 def google_error(code: int = 400, status: str = "INVALID_ARGUMENT") -> errors.APIError:
     """What the SDK raises when Google rejects a call; the message echoes the key."""
     body = {

@@ -68,6 +68,24 @@ class PlanningData:
 
 
 @dataclass(frozen=True)
+class ScheduleAvailability:
+    hours: WorkingHours
+    productive_scores: dict[int, Decimal]
+    fixed_tasks: tuple[FixedTaskTime, ...]
+    calendar_events: tuple[CalendarEvent, ...]
+    calendar_synced: bool
+    approved_slots: tuple[TimeRange, ...]
+
+
+class ScheduleAvailabilityReader(Protocol):
+    async def get_availability(
+        self, user_id: UUID, window_start: datetime, window_end: datetime
+    ) -> ScheduleAvailability:
+        """Saved working hours and calendar commitments across the user's projects."""
+        ...
+
+
+@dataclass(frozen=True)
 class ProposalWarning:
     """A warning and its text in the user's language, stored in ScheduleProposal.Warnings."""
 

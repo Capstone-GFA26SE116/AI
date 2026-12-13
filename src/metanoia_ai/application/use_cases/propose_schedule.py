@@ -11,9 +11,10 @@
    charge 1 call (only if the LLM worked), one AIUsageLog row per LLM call.
 """
 
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -33,6 +34,7 @@ from metanoia_ai.application.ports.schedule_repository import (
     TaskStatus,
     TaskToSchedule,
 )
+from metanoia_ai.application.ports.work_profile_repository import WorkProfileRepository
 from metanoia_ai.application.reason_writer import (
     LLMCall,
     ReasonResult,
@@ -61,7 +63,12 @@ from metanoia_ai.domain.models import (
     TimeRange,
     WarningType,
 )
-from metanoia_ai.domain.planner import PlanResult, plan_schedule, top_productive_hours
+from metanoia_ai.domain.planner import (
+    PlanResult,
+    minutes_between,
+    plan_schedule,
+    top_productive_hours,
+)
 from metanoia_ai.domain.schedule_duration import (
     minutes_to_schedule,
     remaining_estimate,
@@ -74,6 +81,11 @@ from metanoia_ai.domain.schedule_text import (
     slot_facts,
     summary,
     warning_message,
+)
+from metanoia_ai.domain.work_profile import (
+    WORK_PROFILE_DEFAULT_DAYS,
+    preferred_work_hours,
+    work_period_stats,
 )
 
 # A Scheduled task whose slots were missed or cancelled has no time on the calendar
@@ -149,6 +161,9 @@ class ProposeSchedule:
         breaks: Sequence[DailyBreak] = (),
         spread: bool = False,
         max_block_minutes: int | None = None,
+        work_profile: WorkProfileRepository | None = None,
+        productive_learning_plans: Collection[str] = (),
+        min_focus_session_minutes: int = 0,
     ) -> None:
         self.repo = schedule_repo
         self.quota = quota_repo
@@ -162,6 +177,9 @@ class ProposeSchedule:
         self.breaks = tuple(breaks)  # W3-01: kept free every working day (lunch)
         self.spread = spread  # FR-10c
         self.max_block_minutes = max_block_minutes or None
+        self.work_profile = work_profile
+        self.productive_learning_plans = frozenset(productive_learning_plans)
+        self.min_focus_session_minutes = min_focus_session_minutes
 
     async def execute(
         self,
@@ -196,7 +214,14 @@ class ProposeSchedule:
             and await self.repo.matches_applied_draft(user_id, requested_order)
         )
         task_order = requested_order if use_draft_order else ()
-        plan = self._plan(data, units, blocks, now, window_end, task_order)
+        preferred = (
+            {}
+            if task_order
+            else await self._preferred_hours(
+                user_id, subscription, data.hours.time_zone, now, units
+            )
+        )
+        plan = self._plan(data, units, blocks, now, window_end, task_order, preferred)
         warnings = list(plan.warnings)
         warnings += self._heavy_days(plan, data, now)  # FR-10d
         if not data.calendar_synced:
@@ -352,6 +377,38 @@ class ProposeSchedule:
 
     # --- 4-5. Free time and planner ---
 
+    async def _preferred_hours(
+        self,
+        user_id: UUID,
+        subscription: Subscription,
+        zone: ZoneInfo,
+        now: datetime,
+        units: Sequence[ScheduleUnit],
+    ) -> dict[UUID, frozenset[int]]:
+        if (
+            self.work_profile is None
+            or subscription.plan_name not in self.productive_learning_plans
+        ):
+            return {}
+        domain_ids = {unit.domain_id for unit in units if unit.domain_id is not None}
+        if not domain_ids:
+            return {}
+        local_today = now.astimezone(zone).date()
+        since = datetime.combine(
+            local_today - timedelta(days=WORK_PROFILE_DEFAULT_DAYS - 1), time.min, zone
+        )
+        sessions = await self.work_profile.sessions(user_id, since, now, None)
+        stats = work_period_stats(
+            (sample for sample in sessions if sample[0] in domain_ids),
+            zone,
+            self.min_focus_session_minutes,
+        )
+        return {
+            domain_id: hours
+            for domain_id, periods in stats.items()
+            if (hours := preferred_work_hours(periods))
+        }
+
     def _plan(
         self,
         data: PlanningData,
@@ -360,24 +417,39 @@ class ProposeSchedule:
         now: datetime,
         window_end: datetime,
         task_order: Sequence[UUID] = (),
+        preferred: Mapping[UUID, frozenset[int]] | None = None,
     ) -> PlanResult:
         busy = [b.time for b in blocks]
         busy += break_ranges(data.hours, now, self.window_days, self.breaks)
         free = free_ranges(data.hours, now, self.window_days, busy, self.round_minutes)
-        return plan_schedule(
-            units,
-            free,
-            data.hours,
-            top_productive_hours(data.productive_scores, self.top_hours),
-            now=now,
-            window_end=window_end,
-            round_minutes=self.round_minutes,
-            min_chunk_minutes=self.min_chunk_minutes,
-            spread=self.spread,
-            max_block_minutes=self.max_block_minutes,
-            existing_load=work_by_day(data.approved_slots, data.hours.time_zone),
-            task_order=task_order,
-        )
+        productive = top_productive_hours(data.productive_scores, self.top_hours)
+        existing_load = work_by_day(data.approved_slots, data.hours.time_zone)
+
+        def propose(preferences: Mapping[UUID, frozenset[int]]) -> PlanResult:
+            return plan_schedule(
+                units,
+                free,
+                data.hours,
+                productive,
+                now=now,
+                window_end=window_end,
+                round_minutes=self.round_minutes,
+                min_chunk_minutes=self.min_chunk_minutes,
+                spread=self.spread,
+                max_block_minutes=self.max_block_minutes,
+                existing_load=existing_load,
+                task_order=task_order,
+                preferred_hours_by_domain=preferences,
+            )
+
+        personalized = propose(preferred or {})
+        if preferred and personalized.warnings:
+            baseline = propose({})
+            if planned_minutes_by_unit(baseline) - planned_minutes_by_unit(
+                personalized
+            ):
+                return baseline
+        return personalized
 
     @staticmethod
     def _heavy_days(
@@ -557,6 +629,13 @@ def missing_minutes(
         ):
             total += by_task.get(warning.task_id, 0)
     return total
+
+
+def planned_minutes_by_unit(plan: PlanResult) -> Counter[tuple[UUID, UUID | None]]:
+    minutes: Counter[tuple[UUID, UUID | None]] = Counter()
+    for slot in plan.slots:
+        minutes[slot.task_id, slot.subtask_id] += minutes_between(slot.start, slot.end)
+    return minutes
 
 
 def work_by_day(slots: Sequence[TimeRange], time_zone: ZoneInfo) -> dict[date, int]:

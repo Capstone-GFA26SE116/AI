@@ -527,6 +527,17 @@ OVERLOAD_WARNINGS = {
     ),
 }
 
+CALENDAR_OVERLOAD_WARNINGS = {
+    Language.VI: (
+        "Kế hoạch cần khoảng {hours} giờ, còn khoảng {capacity} giờ làm việc "
+        "trống theo lịch đã lưu đến hạn. Cân nhắc giảm phạm vi hoặc đổi hạn."
+    ),
+    Language.EN: (
+        "This plan needs about {hours} hours, with about {capacity} working hours "
+        "free before the deadline on your saved calendar. Consider reducing scope or moving the deadline."
+    ),
+}
+
 
 def _hours(minutes: float) -> str:
     """90 → "1.5", 120 → "2"."""
@@ -542,12 +553,14 @@ def project_numbers(
     is_free_plan: bool,
     daily_work_hours: float,
     language: Language = Language.VI,
+    *,
+    available_minutes: int | None = None,
 ) -> ProjectNumbers:
     """Totals per domain × that domain's K (initial K when not learned yet).
 
     days_left counts from today to the project deadline, or to the latest milestone
-    when the project has none. The warning compares the adjusted total with
-    days_left × daily_work_hours (rough: FR-10 places the real slots).
+    when the project has none. Compare against calendar availability when measured,
+    otherwise use the existing rough days × hours estimate.
     """
     estimated: dict[UUID, int] = {}
     names: dict[UUID, str] = {}
@@ -571,7 +584,12 @@ def project_numbers(
     days_left = max(0, (last_day - today).days) if last_day else None
 
     warning = None
-    if days_left is not None:
+    if available_minutes is not None:
+        if total_adjusted > available_minutes:
+            warning = CALENDAR_OVERLOAD_WARNINGS[language].format(
+                hours=_hours(total_adjusted), capacity=_hours(available_minutes)
+            )
+    elif days_left is not None:
         capacity_minutes = days_left * daily_work_hours * 60
         if total_adjusted > capacity_minutes:
             warning = OVERLOAD_WARNINGS[language].format(

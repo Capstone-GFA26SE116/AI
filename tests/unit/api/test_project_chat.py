@@ -1,6 +1,8 @@
 """The project chat endpoints (T24), with fake repositories and a fake LLM."""
 
+import json
 from dataclasses import replace
+from datetime import date
 from uuid import uuid4
 
 import pytest
@@ -270,6 +272,141 @@ def test_empty_body_is_the_plan_button(client, world):
     response = client.post(url, json={}, headers=HEADERS)
     assert response.status_code == 200
     assert response.json()["user_message"]["content"] == "Lên kế hoạch"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Bạn có thể lên kế hoạch giúp tui không?",
+        "Cập nhật bản nháp giúp mình",
+        "Please create a project plan",
+    ],
+)
+def test_typed_plan_requests_return_the_existing_draft_shape(client, world, message):
+    world.llm.answers.append(draft_answer())
+    url = f"/chat/conversations/{world.chat_id}/messages"
+    response = client.post(
+        url, json={"message": message, "mode": "discuss"}, headers=HEADERS
+    )
+
+    assert response.status_code == 200
+    assert response.json()["ai_message"]["draft"]["milestones"]
+    assert world.repo.new_tasks == []
+    assert len(world.llm.prompts) == 1
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Lên kế hoạch là gì?",
+        "Lên kế hoạch trước, nhưng chỉ bàn bạc thôi",
+        "Xếp lịch như thế nào?",
+        "Xếp lịch lại mấy việc của ngày mai",
+        "Tụi mình đang có các yêu cầu nào?",
+    ],
+)
+def test_exploratory_messages_keep_discussion(client, world, message):
+    world.llm.answers.append(
+        json.dumps(
+            {
+                "reply": "Bạn dự kiến bàn giao gì?",
+                "clear": [],
+                "missing": ["Phạm vi"],
+                "risks": [],
+                "questions": [
+                    "Bàn giao gì?",
+                    "Hạn khi nào?",
+                    "Có thông tin phụ không?",
+                ],
+                "ready_to_plan": False,
+                "project_updates": [],
+            }
+        )
+    )
+    url = f"/chat/conversations/{world.chat_id}/messages"
+    response = client.post(
+        url, json={"message": message, "mode": "discuss"}, headers=HEADERS
+    )
+
+    assert response.status_code == 200
+    answer = response.json()["ai_message"]
+    assert answer["draft"] is None
+    assert len(answer["notes"]["questions"]) == 2
+    assert world.repo.new_tasks == []
+
+
+def test_preliminary_draft_requires_deadline_before_apply(client, world):
+    original = world.repo.projects[world.project_id][1]
+    world.repo.add_project(world.user, replace(original, deadline=None))
+    # The fake model includes a date, but an undated preliminary preview must
+    # not make that date actionable.
+    world.llm.answers.append(draft_answer())
+    url = f"/chat/conversations/{world.chat_id}/messages"
+    response = client.post(
+        url,
+        json={"message": "Cứ lên khung mẫu trước giúp tui", "mode": "discuss"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200
+    draft = response.json()["ai_message"]["draft"]
+    assert all(milestone["deadline"] is None for milestone in draft["milestones"])
+    assert any("khung sơ bộ" in warning for warning in draft["warnings"])
+    assert "preliminary outline" in world.llm.prompts[0]
+    body = {"message_id": draft["message_id"]}
+    edited = {
+        **body,
+        "milestones": [
+            {
+                "key": milestone["key"],
+                "title": milestone["title"],
+                "deadline": milestone["deadline"],
+                "tasks": [
+                    {
+                        "key": task["key"],
+                        "title": task["title"],
+                        "domain_id": task["domain"]["id"],
+                        "estimated_minutes": task["estimated_minutes"],
+                    }
+                    for task in milestone["tasks"]
+                ],
+            }
+            for milestone in draft["milestones"]
+        ],
+    }
+    assert apply(client, world, body).status_code == 422
+    rejected_edit = apply(client, world, edited)
+    assert rejected_edit.status_code == 422
+    assert "no deadline" in rejected_edit.json()["detail"]
+    assert world.repo.new_tasks == []
+    world.repo.add_project(world.user, replace(original, deadline=date(2026, 10, 30)))
+    confirmed = apply(client, world, edited)
+    assert confirmed.status_code == 201
+    assert all(
+        milestone["deadline"] == "2026-10-30"
+        for milestone in confirmed.json()["milestones"]
+    )
+    assert world.repo.new_tasks
+
+
+def test_schedule_request_guides_user_without_writing_work(client, world):
+    url = f"/chat/conversations/{world.chat_id}/messages"
+
+    def ask():
+        result = client.post(
+            url,
+            json={"message": "Giúp tui xếp lịch cho dự án", "mode": "discuss"},
+            headers=HEADERS,
+        )
+        assert result.status_code == 200
+        return result.json()["ai_message"]["content"]
+
+    assert "chưa có công việc" in ask()
+    world.repo.add_old_task(world.project_id, "Existing task")
+    assert "Auto-schedule" in ask()
+    drafted(client, world)
+    assert "Áp dụng & xếp lịch" in ask()
+    assert world.repo.new_tasks == []
+    assert len(world.llm.prompts) == 1
 
 
 def test_out_of_quota_is_429(client, world):

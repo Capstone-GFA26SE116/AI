@@ -106,6 +106,7 @@ class Placement(StrEnum):
 
     EARLIEST_FREE = "earliest_free"
     WAITED_FOR_FOCUS_HOUR = "waited_for_focus_hour"  # earlier free time that day
+    WORK_PROFILE_PERIOD = "work_profile_period"
     # FR-10c: earlier free time existed, but work was spread over the days or
     # switched to another job so the user does not do one thing for too long.
     SPREAD_OUT = "spread_out"

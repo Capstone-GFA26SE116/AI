@@ -36,13 +36,21 @@ def unit(
     )
 
 
-def plan(units, busy=(), spread=True, max_block=180, load=None, window_days=7):
+def plan(
+    units,
+    busy=(),
+    spread=True,
+    max_block=180,
+    load=None,
+    window_days=7,
+    productive=frozenset(),
+):
     free = free_ranges(HOURS, NOW, window_days, list(busy), round_minutes=5)
     return plan_schedule(
         units,
         free,
         HOURS,
-        frozenset(),
+        productive,
         now=NOW,
         window_end=NOW + timedelta(days=window_days),
         round_minutes=5,
@@ -109,6 +117,33 @@ def test_t1_two_three_hour_tasks_go_to_two_days():
     units = [unit(1, 180, at(21, 17)), unit(2, 180, at(21, 17))]
     assert days(plan(units, spread=False, max_block=None)) == [19, 19]  # before
     assert days(plan(units)) == [19, 20]
+
+
+@pytest.mark.parametrize(
+    ("productive", "start_hour"),
+    [(frozenset(), 9), (frozenset({9}), 9), (frozenset({9, 14, 15}), 14)],
+)
+def test_empty_days_prefer_the_slot_with_more_productive_time(productive, start_hour):
+    result = plan([unit(1, 120), unit(2, 120)], productive=productive)
+
+    assert times(result) == [
+        (at(19, start_hour), at(19, start_hour + 2)),
+        (at(20, start_hour), at(20, start_hour + 2)),
+    ]
+
+
+@pytest.mark.parametrize("blocked", ["fixed_event", "deadline"])
+def test_productive_time_does_not_override_busy_time_or_deadline(blocked):
+    due = at(19, 15 if blocked == "deadline" else 17)
+    busy = (
+        busy_ranges([fixed(at(19, 14), at(19, 16))], [], [])
+        if blocked == "fixed_event"
+        else []
+    )
+    result = plan([unit(1, 120, due)], busy=busy, productive=frozenset({9, 14, 15}))
+
+    assert times(result) == [(at(19, 9), at(19, 11))]
+    assert result.warnings == ()
 
 
 def test_t2_approved_work_counts_as_load():

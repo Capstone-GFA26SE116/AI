@@ -1,5 +1,6 @@
 """LLMClient on Google Gemini (google-genai SDK)."""
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -88,11 +89,12 @@ class GeminiClient:
         self, prompt: str, response_schema: dict[str, Any]
     ) -> LLMResponse:
         try:
-            response = await self.client.aio.models.generate_content(
-                model=self.model,
-                contents=prompt,
-                config=build_config(response_schema, self.timeout_seconds),
-            )
+            async with asyncio.timeout(self.timeout_seconds):
+                response = await self.client.aio.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=build_config(response_schema, self.timeout_seconds),
+                )
         except Exception as error:
             reason = describe_error(error)
             logger.warning("Gemini call failed (model %s): %s", self.model, reason)

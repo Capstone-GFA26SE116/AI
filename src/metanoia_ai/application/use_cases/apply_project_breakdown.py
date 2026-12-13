@@ -117,6 +117,8 @@ class ApplyProjectBreakdown:
                 draft = saved
                 if any(t.domain_id not in domains for t in draft.tasks):
                     raise DomainInactiveError(str(conversation_id))
+                if any(milestone.deadline is None for milestone in draft.milestones):
+                    draft = resolve_deadlines(draft, project.deadline, today)
             else:
                 checked = keep_draft_subtasks(
                     check_project_draft(

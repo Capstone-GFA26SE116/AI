@@ -96,7 +96,7 @@ TEXT_SEARCH = text("""
     JOIN "Project" p ON p."Id" = t."ProjectId"
     JOIN "Domain" d ON d."Id" = t."DomainId"
     WHERE p."UserId" = :user_id
-      AND m."TaskId" <> :exclude_task_id
+      AND m."TaskId" IS DISTINCT FROM CAST(:exclude_task_id AS uuid)
       AND to_tsvector('simple', m."Content") @@ to_tsquery('simple', :terms)
     ORDER BY "Rank" DESC, t."CompletedAt" DESC NULLS LAST, m."TaskId"
     LIMIT :limit
@@ -174,7 +174,7 @@ class SqlSimilarTaskRepository:
         return sorted(matches, key=lambda m: m.similarity, reverse=True)
 
     async def text_search(
-        self, user_id: UUID, exclude_task_id: UUID, terms: str, limit: int
+        self, user_id: UUID, exclude_task_id: UUID | None, terms: str, limit: int
     ) -> list[PastTask]:
         query = clean_tsquery(terms)
         if query is None:

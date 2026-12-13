@@ -6,6 +6,7 @@ callers check the answer against their Pydantic schema as they do for Gemini.
 The API key is never logged or put in an error.
 """
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -51,11 +52,14 @@ class OpenAICompatibleClient:
         }
         headers = {"Authorization": f"Bearer {self.api_key.get_secret_value()}"}
         try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout, transport=self.transport
-            ) as client:
+            async with (
+                asyncio.timeout(self.timeout),
+                httpx.AsyncClient(
+                    timeout=self.timeout, transport=self.transport
+                ) as client,
+            ):
                 response = await client.post(self.url, json=body, headers=headers)
-        except httpx.HTTPError as error:
+        except (TimeoutError, httpx.HTTPError) as error:
             reason = type(error).__name__
             logger.warning(
                 "Fallback LLM call failed (model %s): %s", self.model, reason
@@ -74,7 +78,10 @@ class OpenAICompatibleClient:
             )
         try:
             data = response.json()
-            text = data["choices"][0]["message"]["content"] or ""
+            content = data["choices"][0]["message"]["content"]
+            if content is not None and not isinstance(content, str):
+                raise ValueError("Fallback LLM content must be text")
+            text = content or ""
             usage = data.get("usage") or {}
             return LLMResponse(
                 text=text,

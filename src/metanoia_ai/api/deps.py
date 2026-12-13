@@ -21,6 +21,8 @@ from metanoia_ai.application.ports.account_repository import AccountRepository
 from metanoia_ai.application.ports.embedding_client import EmbeddingClient
 from metanoia_ai.application.ports.llm_client import LLMClient
 from metanoia_ai.application.project_chat_writer import ProjectChatWriter
+from metanoia_ai.application.project_planning_context import LoadProjectPlanningContext
+from metanoia_ai.application.project_revision_preview import PreviewProjectRevision
 from metanoia_ai.application.reason_writer import (
     ReasonWriter,
     SlotReasonWriter,
@@ -61,6 +63,7 @@ from metanoia_ai.application.use_cases.get_daily_briefing import (
 from metanoia_ai.application.use_cases.get_productive_hours import GetProductiveHours
 from metanoia_ai.application.use_cases.get_project_chat import GetProjectChat
 from metanoia_ai.application.use_cases.get_task_chat import GetTaskChat
+from metanoia_ai.application.use_cases.get_work_profile import GetWorkProfile
 from metanoia_ai.application.use_cases.group_chat import GroupChat
 from metanoia_ai.application.use_cases.import_batch import ImportBatch
 from metanoia_ai.application.use_cases.import_excel_plan import ImportExcelPlan
@@ -150,6 +153,9 @@ from metanoia_ai.infrastructure.db.reshuffle_repository import SqlReshuffleRepos
 from metanoia_ai.infrastructure.db.schedule_repository import SqlScheduleRepository
 from metanoia_ai.infrastructure.db.similar_task_repository import (
     SqlSimilarTaskRepository,
+)
+from metanoia_ai.infrastructure.db.work_profile_repository import (
+    SqlWorkProfileRepository,
 )
 from metanoia_ai.infrastructure.files.excel_plan import read_plan
 from metanoia_ai.infrastructure.llm.fallback_client import FallbackLLMClient
@@ -248,6 +254,9 @@ def get_propose_schedule(
         breaks=settings.lunch_breaks(),
         spread=settings.schedule_spread,
         max_block_minutes=settings.schedule_max_block_minutes,
+        work_profile=SqlWorkProfileRepository(session),
+        productive_learning_plans=settings.productive_learning_plans,
+        min_focus_session_minutes=settings.productive_min_session_minutes,
     )
 
 
@@ -695,6 +704,19 @@ def get_send_project_chat_message(
             max_bytes=settings.chat_document_max_file_bytes,
         ),
         document_limits=document_limits(settings),
+        planning_context=LoadProjectPlanningContext(
+            SqlScheduleRepository(session),
+            SqlSimilarTaskRepository(session),
+            default_days=settings.schedule_window_days,
+            round_minutes=settings.schedule_round_minutes,
+            productive_top_count=settings.schedule_top_productive_hours,
+            breaks=settings.lunch_breaks(),
+        ),
+        revision_preview=PreviewProjectRevision(
+            SqlProjectChatRepository(session),
+            SqlReshuffleRepository(session),
+            reshuffle_settings(settings),
+        ),
         context_store=SqlProjectContextStore(session),
     )
 
@@ -773,6 +795,22 @@ def get_get_productive_hours(
     return GetProductiveHours(
         SqlProductiveHoursRepository(session),
         top_count=settings.schedule_top_productive_hours,
+    )
+
+
+def get_work_profile_use_case(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    productive_hours: Annotated[GetProductiveHours, Depends(get_get_productive_hours)],
+) -> GetWorkProfile:
+    return GetWorkProfile(
+        SqlWorkProfileRepository(session),
+        productive_hours,
+        SqlQuotaRepository(session),
+        now=lambda: datetime.now(UTC),
+        breaks=settings.lunch_breaks(),
+        min_session_minutes=settings.productive_min_session_minutes,
+        initial_k=Decimal(str(settings.kbias_initial)),
     )
 
 

@@ -21,6 +21,7 @@ from metanoia_ai.api.routes.schedule import (
     to_insert_response,
     to_postpone_response,
 )
+from metanoia_ai.application.use_cases.analyze_workload import WorkloadReport
 from metanoia_ai.application.use_cases.assistant_turn import (
     ActionType,
     AssistantTurn,
@@ -63,6 +64,7 @@ class HistoryItem(BaseModel):
 class TurnBody(BaseModel):
     text: str = Field(min_length=1)
     language: Language = Language.VI
+    workspace: bool = False
     history: list[HistoryItem] = Field(default_factory=list)
     selected_id: UUID | None = None  # the option picked after a "clarify" turn
 
@@ -101,7 +103,10 @@ class ActionResponse(BaseModel):
 
 class TurnResponse(BaseModel):
     kind: TurnKind
-    tool: ToolName | None
+    tool: ToolName | Literal["workload"] | None
+    workload: WorkloadReport | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reply: str  # read aloud and shown; at most 60 words
     emotion: Emotion
     options: list[OptionResponse]  # only for "clarify", at most 3
@@ -137,6 +142,7 @@ def to_response(turn: Turn) -> TurnResponse:
     return TurnResponse(
         kind=turn.kind,
         tool=turn.tool,
+        workload=turn.workload,
         reply=turn.reply,
         emotion=turn.emotion,
         options=[OptionResponse(id=o.id, title=o.title) for o in turn.options],
@@ -174,6 +180,7 @@ async def post_turn(
         history=tuple(HistoryLine(h.role, h.text) for h in body.history),
         auth_header=request.headers.get("Authorization", ""),  # passed on only
         selected_id=body.selected_id,
+        workspace=body.workspace,
     )
     try:
         turn = await use_case.execute(turn_request)

@@ -216,3 +216,27 @@ def test_confirm_turn_sends_the_action() -> None:
         "proposal_id": None,
         "preview": None,  # FR-22d only
     }
+
+
+def test_workspace_reads_only_jwt_owner_and_serializes_local_time():
+    from tests.unit.application.test_workspace import Snapshot, analyzer
+
+    client, _, llm, _ = make_client(local=True)
+    uc = app.dependency_overrides[get_assistant_turn]()
+    repo = Snapshot()
+    uc.workload = analyzer(repo)
+    response = client.post(
+        URL,
+        headers=auth(),
+        json={
+            "workspace": True,
+            "text": "Tuần này tôi có bị quá tải không?",
+            "user_id": str(uuid4()),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tool"] == "workload" and body["action"] is None
+    assert body["workload"]["window"]["start"] == NOW.isoformat()
+    assert body["workload"]["balance_minutes"] == 420
+    assert repo.reads[0][0] == USER_ID and not llm.prompts

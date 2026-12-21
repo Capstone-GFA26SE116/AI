@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from enum import StrEnum
 from string import Template
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -40,6 +41,11 @@ from metanoia_ai.application.ports.quota_repository import (
     Subscription,
 )
 from metanoia_ai.application.reason_writer import BadAnswerError, LLMCall
+from metanoia_ai.application.use_cases.analyze_workload import (
+    AnalyzeWorkload,
+    WorkloadReport,
+    workload_reply,
+)
 from metanoia_ai.application.use_cases.find_similar_tasks import SimilarTasksResult
 from metanoia_ai.application.use_cases.get_daily_briefing import Briefing
 from metanoia_ai.application.use_cases.plan_overrun import SlotNotFoundError
@@ -101,6 +107,7 @@ from metanoia_ai.domain.spoken_period import (
     explicit_calendar_query,
     period_range,
 )
+from metanoia_ai.domain.workload_query import resolve_followup, workload_query
 from metanoia_ai.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -208,12 +215,13 @@ class TurnOption:
 @dataclass(frozen=True)
 class Turn:
     kind: TurnKind
-    tool: ToolName | None
+    tool: ToolName | Literal["workload"] | None
     reply: str
     emotion: Emotion
     options: tuple[TurnOption, ...] = ()
     suggestions: tuple[str, ...] = ()
     action: PendingAction | None = None  # only for CONFIRM
+    workload: WorkloadReport | None = None
 
 
 @dataclass(frozen=True)
@@ -233,6 +241,7 @@ class TurnRequest:
     history: tuple[HistoryLine, ...]
     auth_header: str  # the user's own token, passed on to the Backend; never logged
     selected_id: UUID | None = None  # a pick from the previous "clarify" turn
+    workspace: bool = False
 
 
 def check_answer(text: str, min_confidence: float) -> ToolChoice:
@@ -283,7 +292,9 @@ class AssistantTurn:
         now: Callable[[], datetime],
         router: LocalRouter | None = None,
         reshuffle: Reshufflers | None = None,
+        workload: AnalyzeWorkload | None = None,
     ) -> None:
+        self.workload = workload
         self.router = router
         self.reshuffle = reshuffle
         self.repo = repo
@@ -305,6 +316,46 @@ class AssistantTurn:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        if request.workspace and self.workload:
+            previous = ""
+            for line in request.history:
+                if line.role == "user":
+                    previous = resolve_followup(line.text, previous)
+            query = workload_query(request.text, now, previous)
+            if isinstance(query, str):
+                vi = request.language == Language.VI
+                if query == "hours":
+                    question = (
+                        "Việc mới cần khoảng bao nhiêu giờ? Ví dụ 20 giờ."
+                        if vi
+                        else "How many hours will it take? For example, 20 hours."
+                    )
+                else:
+                    question = (
+                        "Bạn ghi rõ ngày và buổi cần xem nhé. Ví dụ, nếu nghỉ sáng thứ Tư tuần sau thì sao?"
+                        if vi
+                        else "Please specify the date and time of day, for example, next Wednesday morning."
+                    )
+                return Turn(TurnKind.CLARIFY, "workload", question, Emotion.THINKING)
+            if query:
+                try:
+                    report = await self.workload.execute(request.user_id, query, now)
+                except Exception:
+                    logger.exception("Workspace analysis failed")
+                    return Turn(
+                        TurnKind.ANSWER,
+                        "workload",
+                        say.source_error_text(request.language),
+                        Emotion.SAD,
+                    )
+                return Turn(
+                    TurnKind.ANSWER,
+                    "workload",
+                    workload_reply(report, request.language, explain=query.explain),
+                    Emotion.NEUTRAL,
+                    workload=report,
+                )
 
         if asks_about_calendar_capabilities(request.text):
             return await self._run(
@@ -448,6 +499,16 @@ class AssistantTurn:
         calls_left: int | None,
     ) -> Turn:
         lang = request.language
+        if (
+            request.workspace
+            and choice.tool in WRITE_TOOLS | RESHUFFLE_TOOLS | APPOINTMENT_TOOLS
+        ):
+            message = (
+                "Ở đây mình chỉ phân tích và tính thử. Bạn có thể chỉnh lịch trong mục Lịch làm việc."
+                if lang == Language.VI
+                else "This chat only previews changes. Open Schedule to edit your calendar."
+            )
+            return Turn(TurnKind.UNSUPPORTED, None, message, Emotion.NEUTRAL)
         if choice.tool is ToolName.UNSUPPORTED:
             return Turn(
                 TurnKind.UNSUPPORTED,

@@ -129,6 +129,15 @@ def test_done_slot_is_shown():
     assert result.items[0].status is SlotStatus.DONE
 
 
+def test_fixed_appointment_already_on_calendar_is_counted_once():
+    meeting = fixed(at(17, 14), at(17, 15))
+    booked = SlotEntry(
+        meeting.task_id, meeting.title, meeting.start, meeting.end, SlotStatus.APPROVED
+    )
+    result = schedule(slots=[booked], fixed_tasks=[meeting])
+    assert [i.title for i in result.items] == [meeting.title]
+
+
 # --- T17 (domain part): Proposed slots are not shown, only flagged ---
 
 

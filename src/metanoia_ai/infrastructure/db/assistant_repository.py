@@ -14,12 +14,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from metanoia_ai.application.ports.assistant_repository import ScheduleRows
+from metanoia_ai.domain.agenda import DeadlineEntry
 from metanoia_ai.domain.briefing import FixedEntry, GoogleEntry, SlotEntry
 from metanoia_ai.domain.name_matching import NamedItem
 from metanoia_ai.infrastructure.db.briefing_repository import (
     GET_CALENDAR_EVENTS,
     GET_FIXED_TASKS,
     GET_SLOTS,
+    OPEN_TASK_FILTER,
     SLOT_STATUS_FROM_DB,
 )
 
@@ -44,6 +46,32 @@ GET_PROJECTS = text("""
     FROM "Project" p
     WHERE p."UserId" = :user_id AND p."Status" <> 'Archived'
     ORDER BY p."Name", p."Id"
+""")
+
+# A deadline is a point in time, even when no calendar slot exists. A group
+# task has one deadline regardless of how many of its subtasks belong to me.
+GET_DEADLINES = text(f"""
+    SELECT t."Id" AS "TaskId", t."Title", t."Deadline",
+           p."Id" AS "ProjectId", p."Name" AS "ProjectName", FALSE AS "IsGroup"
+    FROM "Task" t
+    JOIN "Project" p ON p."Id" = t."ProjectId"
+    WHERE {OPEN_TASK_FILTER}
+      AND t."Deadline" >= :day_start AND t."Deadline" < :day_end
+    UNION ALL
+    SELECT gt."Id", gt."Title", gt."Deadline", g."Id", g."Name", TRUE
+    FROM "GroupTask" gt
+    JOIN "WorkGroup" g ON g."Id" = gt."GroupId"
+    JOIN "GroupMember" m ON m."GroupId" = g."Id" AND m."UserId" = :user_id
+    WHERE g."Status" = 'Active'
+      AND gt."Status" IN ('ToDo', 'InProgress')
+      AND gt."Deadline" >= :day_start AND gt."Deadline" < :day_end
+      AND (gt."AssigneeId" = :user_id OR EXISTS (
+          SELECT 1 FROM "GroupSubTask" st
+          WHERE st."GroupTaskId" = gt."Id"
+            AND st."AssigneeId" = :user_id
+            AND st."Status" IN ('ToDo', 'InProgress')
+      ))
+    ORDER BY "Deadline", "Title", "TaskId"
 """)
 
 
@@ -117,7 +145,12 @@ class SqlAssistantRepository:
             ).scalar_one_or_none()
 
     async def schedule(
-        self, user_id: UUID, start: datetime, end: datetime
+        self,
+        user_id: UUID,
+        start: datetime,
+        end: datetime,
+        *,
+        include_deadlines: bool = False,
     ) -> ScheduleRows:
         # The FR-12 statements name the range day_start / day_end / window_end.
         slot_params = {"user_id": user_id, "day_start": start, "day_end": end}
@@ -153,6 +186,19 @@ class SqlAssistantRepository:
                     )
                     for r in await execute(GET_CALENDAR_EVENTS, params)
                 ),
+                deadlines=tuple(
+                    DeadlineEntry(
+                        task_id=r.TaskId,
+                        title=r.Title,
+                        deadline=r.Deadline,
+                        project_id=r.ProjectId,
+                        project_name=r.ProjectName,
+                        is_group=r.IsGroup,
+                    )
+                    for r in await execute(GET_DEADLINES, slot_params)
+                )
+                if include_deadlines
+                else (),
             )
 
 

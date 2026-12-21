@@ -1,6 +1,6 @@
 """FR-22 endpoint with fakes (no DB, no Gemini, no Backend). T10."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -8,12 +8,14 @@ from fastapi.testclient import TestClient
 
 from metanoia_ai.api.deps import get_assistant_turn
 from metanoia_ai.api.main import app
+from metanoia_ai.application.ports.assistant_repository import ScheduleRows
 from metanoia_ai.application.ports.backend_reader import RunningFocus
 from metanoia_ai.application.ports.quota_repository import Subscription
 from metanoia_ai.config import get_settings
+from metanoia_ai.domain.agenda import DeadlineEntry
 from tests.unit.api.test_auth import USER_ID, make_settings, make_token
 from tests.unit.application.fakes import FakeBackendReader
-from tests.unit.application.test_assistant_turn import NOW, pick
+from tests.unit.application.test_assistant_turn import NOW, VN, pick
 from tests.unit.application.test_assistant_turn import setup as build_use_case
 
 URL = "/assistant/turn"
@@ -37,6 +39,24 @@ def clear_overrides():
 
 def auth(**claims) -> dict[str, str]:
     return {"Authorization": f"Bearer {make_token(**claims)}"}
+
+
+def test_agenda_uses_token_owner_and_keeps_the_existing_mobile_response():
+    use_case, repo, _, llm, _, _ = build_use_case(user=USER_ID, local=True)
+    due = datetime(2026, 12, 27, 23, 59, tzinfo=VN)
+    item = DeadlineEntry(uuid4(), "Kiểm thử", due, uuid4(), "Phòng khám")
+    repo.users[USER_ID].schedule = ScheduleRows((), (), (), (item,))
+    app.dependency_overrides[get_settings] = make_settings
+    app.dependency_overrides[get_assistant_turn] = lambda: use_case
+    response = TestClient(app).post(
+        URL, headers=auth(), json={"text": "Ngày 27 tháng 12 tôi có công việc gì?"}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["kind"] == "answer" and body["tool"] == "schedule_for"
+    assert "1 việc đến hạn" in body["reply"] and "Kiểm thử" in body["reply"]
+    assert "23:59" in body["reply"] and str(item.task_id) not in response.text
+    assert body["action"] is None and body["options"] == [] and not llm.prompts
 
 
 def test_answer_shape_and_token_passed_on() -> None:

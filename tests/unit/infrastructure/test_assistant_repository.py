@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from metanoia_ai.application.ports.assistant_repository import AssistantRepository
+from metanoia_ai.domain.agenda import DeadlineEntry
 from metanoia_ai.domain.briefing import SlotStatus
 from metanoia_ai.domain.name_matching import NamedItem
 from metanoia_ai.infrastructure.db.assistant_repository import (
+    GET_DEADLINES,
     GET_OPEN_TASKS,
     GET_PROJECTS,
     GET_TIME_ZONE,
@@ -62,8 +64,10 @@ def sql(statement) -> str:
     return " ".join(str(statement).split())
 
 
-def run(session, method: str, *args):
-    return asyncio.run(getattr(SqlAssistantRepository(session), method)(*args))
+def run(session, method: str, *args, **kwargs):
+    return asyncio.run(
+        getattr(SqlAssistantRepository(session), method)(*args, **kwargs)
+    )
 
 
 def test_matches_the_port() -> None:
@@ -86,6 +90,30 @@ def test_projects_and_user_queries() -> None:
     assert 'p."UserId" = :user_id' in sql(GET_PROJECTS)
     assert "'Archived'" in sql(GET_PROJECTS)
     assert '"DeletedAt" IS NULL' in sql(GET_TIME_ZONE)
+
+
+def test_deadlines_include_open_personal_work_and_only_my_active_group_work() -> None:
+    personal, group = sql(GET_DEADLINES).split(" UNION ALL ")
+    assert 'JOIN "Project" p ON p."Id" = t."ProjectId"' in personal
+    assert 'p."UserId" = :user_id' in personal
+    assert """p."Status" NOT IN ('Completed', 'Archived')""" in personal
+    assert """t."TaskType" = 'Flexible'""" in personal
+    assert """t."Status" IN ('ToDo', 'Scheduled', 'InProgress')""" in personal
+    assert 't."Deadline" >= :day_start AND t."Deadline" < :day_end' in personal
+
+    assert 'JOIN "WorkGroup" g ON g."Id" = gt."GroupId"' in group
+    assert (
+        'JOIN "GroupMember" m ON m."GroupId" = g."Id" AND m."UserId" = :user_id'
+        in group
+    )
+    assert """g."Status" = 'Active'""" in group
+    assert """gt."Status" IN ('ToDo', 'InProgress')""" in group
+    assert 'gt."Deadline" >= :day_start AND gt."Deadline" < :day_end' in group
+    assert 'AND (gt."AssigneeId" = :user_id OR EXISTS (' in group
+    assert 'FROM "GroupSubTask" st WHERE st."GroupTaskId" = gt."Id"' in group
+    assert 'st."AssigneeId" = :user_id' in group
+    assert """st."Status" IN ('ToDo', 'InProgress')""" in group
+    assert '"ScheduleSlot"' not in sql(GET_DEADLINES)
 
 
 # --- conversions ---
@@ -147,6 +175,8 @@ def test_schedule_reads_the_fr12_statements_for_the_range() -> None:
     assert rows.fixed_tasks[0].is_skipped is True
     assert rows.events[0].title == "Sinh nhật"
     params = {s: p for s, p in session.calls[1:]}
+    assert rows.deadlines == ()
+    assert str(GET_DEADLINES) not in params
     assert params[str(GET_SLOTS)] == {
         "user_id": USER,
         "day_start": START,
@@ -157,6 +187,48 @@ def test_schedule_reads_the_fr12_statements_for_the_range() -> None:
         "day_start": START,
         "window_end": END,
     }
+
+
+def test_schedule_can_read_deadlines_without_slots_in_the_same_read_only_call() -> None:
+    personal = SimpleNamespace(
+        TaskId=UUID(int=4),
+        Title="Gửi báo cáo",
+        Deadline=START,
+        ProjectId=UUID(int=5),
+        ProjectName="Phòng khám",
+        IsGroup=False,
+    )
+    group = SimpleNamespace(
+        TaskId=UUID(int=6),
+        Title="Kiểm thử",
+        Deadline=START.replace(hour=17),
+        ProjectId=UUID(int=7),
+        ProjectName="Nhóm đồ án",
+        IsGroup=True,
+    )
+    session = RecordingSession({str(GET_DEADLINES): [personal, group]})
+
+    rows = run(session, "schedule", USER, START, END, include_deadlines=True)
+
+    assert rows.slots == rows.fixed_tasks == rows.events == ()
+    assert rows.deadlines == (
+        DeadlineEntry(UUID(int=4), "Gửi báo cáo", START, UUID(int=5), "Phòng khám"),
+        DeadlineEntry(
+            UUID(int=6),
+            "Kiểm thử",
+            START.replace(hour=17),
+            UUID(int=7),
+            "Nhóm đồ án",
+            True,
+        ),
+    )
+    assert session.calls.count(("SET TRANSACTION READ ONLY", None)) == 1
+    assert (
+        session.calls.count(
+            (str(GET_DEADLINES), {"user_id": USER, "day_start": START, "day_end": END})
+        )
+        == 1
+    )
 
 
 # --- FR-22c (T6) ---

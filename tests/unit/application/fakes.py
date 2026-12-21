@@ -1270,11 +1270,19 @@ class FakeAssistantRepository:
         return list(self.users[user_id].projects)
 
     async def schedule(
-        self, user_id: UUID, start: datetime, end: datetime
+        self,
+        user_id: UUID,
+        start: datetime,
+        end: datetime,
+        *,
+        include_deadlines: bool = False,
     ) -> ScheduleRows:
         assert start.tzinfo is not None and end.tzinfo is not None
         self.schedule_reads.append((start, end))
-        return self.users[user_id].schedule
+        rows = self.users[user_id].schedule
+        if include_deadlines:
+            return rows
+        return ScheduleRows(rows.slots, rows.fixed_tasks, rows.events)
 
     async def startable_slot(
         self, user_id: UUID, task_id: UUID, now: datetime, ahead_minutes: int

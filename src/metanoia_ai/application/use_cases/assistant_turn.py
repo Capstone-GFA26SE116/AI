@@ -27,6 +27,7 @@ from string import Template
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from metanoia_ai.application.agenda_context import AgendaContextBuilder
 from metanoia_ai.application.llm_chat import ChatQuota, CheckedLLMCaller
 from metanoia_ai.application.ports.assistant_repository import AssistantRepository
 from metanoia_ai.application.ports.backend_reader import (
@@ -75,14 +76,15 @@ from metanoia_ai.domain.assistant_tools import (
     parse_choice,
     router_schema,
 )
-from metanoia_ai.domain.briefing import falls_on, schedule_between
+from metanoia_ai.domain.briefing import schedule_between
 from metanoia_ai.domain.local_router import (
-    WRITE_PHRASES,
     LocalRouter,
     LocalSettings,
     asks_about_calendar_capabilities,
-    has_phrase,
+    asks_for_agenda,
+    asks_for_deadlines_only,
     local_choice,
+    spoken_period,
 )
 from metanoia_ai.domain.memory_text import mask_contact
 from metanoia_ai.domain.models import Language, TimeRange
@@ -95,6 +97,7 @@ from metanoia_ai.domain.spoken_appointment import (
 )
 from metanoia_ai.domain.spoken_period import (
     SpokenPeriod,
+    agenda_query,
     explicit_calendar_query,
     period_range,
 )
@@ -284,6 +287,7 @@ class AssistantTurn:
         self.router = router
         self.reshuffle = reshuffle
         self.repo = repo
+        self.agenda = AgendaContextBuilder(repo)
         self.quota_repo = quota_repo
         self.quota = ChatQuota(quota_repo, now=now)
         self.caller = caller
@@ -330,34 +334,18 @@ class AssistantTurn:
                 urgent_block, request, now, zone, self._calls_left(plan)
             )
 
-        if (
-            explicit_calendar_query(request.text, now) is not None
-            and (
-                has_phrase(
-                    request.text,
-                    ("lich", "schedule", "calendar", "phai lam", "can lam", "viec gi"),
-                )
-                or (
-                    request.history
-                    and request.history[-1].role == "assistant"
-                    and request.history[-1].text in CALENDAR_DATE_QUESTION.values()
-                )
-            )
-            and not has_phrase(
-                request.text,
-                (
-                    *WRITE_PHRASES,
-                    "chen",
-                    "doi",
-                    "doi lich",
-                    "sap xep",
-                    "move",
-                    "reschedule",
-                ),
-            )
+        explicit = explicit_calendar_query(request.text, now) is not None
+        if (explicit or self.settings.local is not None) and asks_for_agenda(
+            request.text,
+            explicit=explicit,
+            clarifying=bool(request.history)
+            and request.history[-1].role == "assistant"
+            and request.history[-1].text in CALENDAR_DATE_QUESTION.values(),
         ):
             return await self._run(
-                ToolChoice(ToolName.SCHEDULE_FOR, 1.0),
+                ToolChoice(
+                    ToolName.SCHEDULE_FOR, 1.0, period=spoken_period(request.text)
+                ),
                 request,
                 now,
                 zone,
@@ -502,8 +490,24 @@ class AssistantTurn:
         match tool:
             case ToolName.TODAY_BRIEFING:
                 b = await self.briefing(user, lang)
+                # The briefing ranks estimated personal work. Check other open
+                # commitments before telling the user there is nothing to do.
+                if not b.top_tasks and not b.at_risk:
+                    today = period_range(SpokenPeriod.TODAY, now, zone)
+                    context = await self.agenda.build(user, today, now, zone)
+                    if context.deadlines or context.calendar.has_pending_proposal:
+                        return answer(
+                            say.agenda_text(
+                                context,
+                                SpokenPeriod.TODAY,
+                                lang,
+                                explicit=False,
+                                week=False,
+                                deadlines_only=False,
+                            )
+                        )
                 reply = say.today_briefing_text(
-                    len(b.schedule),
+                    len(b.schedule) + len(b.all_day),
                     [t.title for t in b.top_tasks],
                     len(b.at_risk),
                     lang,
@@ -516,7 +520,7 @@ class AssistantTurn:
                 return answer(reply, Emotion.NEUTRAL if lines else Emotion.HAPPY)
             case ToolName.SCHEDULE_FOR:
                 period = choice.period or SpokenPeriod.TODAY
-                explicit = explicit_calendar_query(request.text, now)
+                explicit = agenda_query(request.text, now, zone)
                 if explicit is not None and explicit.window is None:
                     return Turn(
                         TurnKind.CLARIFY,
@@ -529,31 +533,15 @@ class AssistantTurn:
                     if explicit and explicit.window
                     else period_range(period, now, zone)
                 )
-                rows = await self.repo.schedule(user, window.start, window.end)
-                schedule = schedule_between(
-                    rows.slots, rows.fixed_tasks, rows.events, window, now, zone
-                )
-                lines = [TimedLine(i.title, i.start) for i in schedule.items]
-                if explicit is not None:
-                    lines.extend(
-                        TimedLine(
-                            event.title, max(event.start, window.start), all_day=True
-                        )
-                        for event in rows.events
-                        if event.is_all_day
-                        and not event.is_cancelled
-                        and not event.is_created_by_metanoia
-                        and falls_on(event.start, event.end, window)
-                    )
-                    lines.sort(key=lambda item: item.at)
+                context = await self.agenda.build(user, window, now, zone)
                 return answer(
-                    say.schedule_text(
+                    say.agenda_text(
+                        context,
                         period,
-                        lines,
-                        zone,
                         lang,
-                        date_window=window if explicit else None,
+                        explicit=explicit is not None,
                         week=explicit.week if explicit else False,
+                        deadlines_only=asks_for_deadlines_only(request.text),
                     )
                 )
             case ToolName.RUNNING_TIMER:

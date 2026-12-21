@@ -12,12 +12,13 @@ from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
+from metanoia_ai.domain.agenda import AgendaContext, DeadlineEntry
 from metanoia_ai.domain.assistant_tools import SmalltalkKind, ToolName
 from metanoia_ai.domain.briefing_text import duration
 from metanoia_ai.domain.forbidden_terms import InternalNameError, has_internal_name
 from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.reshuffle import Choice, Why
-from metanoia_ai.domain.spoken_period import SpokenPeriod
+from metanoia_ai.domain.spoken_period import HOURS, SpokenPeriod
 
 MAX_WORDS = 60
 MAX_NAME_WORDS = 6  # a spoken name longer than this is cut with "…"
@@ -72,6 +73,7 @@ class TimedLine:
     title: str
     at: datetime
     all_day: bool = False
+    due: datetime | None = None
 
 
 def word_count(text: str) -> int:
@@ -221,6 +223,38 @@ PERIOD_NAMES = {
 }
 
 
+def _period_label(
+    period: SpokenPeriod,
+    zone: ZoneInfo,
+    lang: Language,
+    date_window: TimeRange | None,
+    week: bool,
+) -> str:
+    vi = lang is Language.VI
+    when = PERIOD_NAMES[period][0 if vi else 1]
+    if date_window is not None:
+        start = date_window.start.astimezone(zone)
+        first = start.date()
+        for part, (hour, _) in HOURS.items():
+            if not week and part is not SpokenPeriod.TODAY and start.hour == hour:
+                return (
+                    f"{PERIOD_NAMES[part][0].removesuffix(' nay')} ngày {first:%d/%m/%Y}"
+                    if vi
+                    else f"On {first:%b %d, %Y} in the {part.value}"
+                )
+        last = (date_window.end.astimezone(zone) - timedelta(days=1)).date()
+        when = (
+            (
+                f"Tuần {first:%d/%m}–{last:%d/%m/%Y}"
+                if vi
+                else f"The week {first:%b %d}–{last:%b %d, %Y}"
+            )
+            if week
+            else (f"Ngày {first:%d/%m/%Y}" if vi else f"On {first:%b %d, %Y}")
+        )
+    return when
+
+
 def schedule_text(
     period: SpokenPeriod,
     items: Sequence[TimedLine],
@@ -232,19 +266,7 @@ def schedule_text(
 ) -> str:
     """The first items of the period with their start time, then "and N more"."""
     vi = lang is Language.VI
-    when = PERIOD_NAMES[period][0 if vi else 1]
-    if date_window is not None:
-        first = date_window.start.astimezone(zone).date()
-        last = (date_window.end.astimezone(zone) - timedelta(days=1)).date()
-        when = (
-            (
-                f"Tuần {first:%d/%m}–{last:%d/%m/%Y}"
-                if vi
-                else f"The week {first:%b %d}–{last:%b %d, %Y}"
-            )
-            if week
-            else (f"Ngày {first:%d/%m/%Y}" if vi else f"On {first:%b %d, %Y}")
-        )
+    when = _period_label(period, zone, lang, date_window, week)
     if not items:
         template = (
             "{when} bạn chưa có lịch nào."
@@ -279,6 +301,157 @@ def schedule_text(
         lines=_join(lines, lang),
         more=_more(len(items) - SCHEDULE_ITEMS, "việc", "item", lang),
     )
+
+
+def _calendar_line(item: TimedLine, week: bool, lang: Language) -> str:
+    vi = lang is Language.VI
+    day = f"{item.at:%d/%m} " if week else ""
+    at = ("cả ngày" if vi else "all day") if item.all_day else f"{item.at:%H:%M}"
+    line = f"{day}{at} {short_name(item.title)}"
+    if item.due:
+        due = item.due.strftime("%d/%m %H:%M" if week else "%H:%M")
+        line += f" ({'hạn' if vi else 'due'} {due})"
+    return line
+
+
+def _deadline_line(task: DeadlineEntry, week: bool, lang: Language) -> str:
+    vi = lang is Language.VI
+    group = ("nhóm " if vi else "team ") if task.is_group else ""
+    project = short_name(task.project_name)
+    time = task.deadline.strftime("%d/%m %H:%M" if week else "%H:%M")
+    return (
+        f"{'Hạn' if vi else 'Due'} {time} {short_name(task.title)} ({group}{project})"
+    )
+
+
+def _shared_deadline(
+    tasks: Sequence[DeadlineEntry],
+    when: str,
+    lang: Language,
+    week: bool,
+    deadlines_only: bool,
+) -> str:
+    """Read one common deadline and project once, leaving space for task names."""
+    vi = lang is Language.VI
+    first = tasks[0]
+    if vi:
+        source = "nhóm" if first.is_group else "dự án"
+        template = (
+            "{when} bạn có {n} đến hạn lúc {at} trong {project}."
+            if deadlines_only
+            else "{when} bạn chưa có lịch theo giờ, nhưng có {n} đến hạn lúc {at} trong {project}."
+        )
+    else:
+        source = "team" if first.is_group else "project"
+        template = (
+            "{when} you have {n} due at {at} for {project}."
+            if deadlines_only
+            else "{when} you have nothing scheduled, but {n} due at {at} for {project}."
+        )
+    at = first.deadline.strftime("%H:%M %d/%m" if week else "%H:%M")
+    names = [short_name(t.title) for t in tasks[:SCHEDULE_ITEMS]]
+    return _say(
+        template + " {names}{more}.",
+        when=when,
+        n=_count(len(tasks), "việc", "task", lang),
+        at=at,
+        project=f"{source} {short_name(first.project_name)}",
+        names=_join(names, lang),
+        more=_more(len(tasks) - len(names), "việc", "task", lang),
+    )
+
+
+def agenda_text(
+    context: AgendaContext,
+    period: SpokenPeriod,
+    lang: Language,
+    *,
+    explicit: bool,
+    week: bool,
+    deadlines_only: bool,
+) -> str:
+    """Summarize calendar time and due work, mentioning each deadline once."""
+    zone, calendar = context.zone, context.calendar
+    date_window = context.window if explicit else None
+    when = _period_label(period, zone, lang, date_window, week)
+    vi = lang is Language.VI
+    lines = []
+    separate = context.deadlines
+    if not deadlines_only:
+        linked, separate = context.split_deadlines()
+        for index, item in enumerate(calendar.items):
+            task = linked.get(index)
+            lines.append(
+                TimedLine(item.title, item.start, due=task.deadline if task else None)
+            )
+        for event in calendar.all_day_events:
+            first = max(event.start, context.window.start).astimezone(zone)
+            lines.append(TimedLine(event.title, first, all_day=True))
+        lines.sort(key=lambda line: line.at)
+
+    if not context.deadlines:
+        if deadlines_only:
+            return _say(
+                "{when} bạn không có việc nào đến hạn."
+                if vi
+                else "{when} you have no tasks due.",
+                when=when,
+            )
+        if not lines and calendar.has_pending_proposal:
+            return _say(
+                "{when} bạn chỉ có lịch đề xuất đang chờ duyệt."
+                if vi
+                else "{when} you only have a proposed schedule awaiting approval.",
+                when=when,
+            )
+        return schedule_text(
+            period, lines, zone, lang, date_window=date_window, week=week
+        )
+
+    if (
+        not lines
+        and len({(d.is_group, d.project_id, d.deadline) for d in separate}) == 1
+    ):
+        return _shared_deadline(separate, when, lang, week, deadlines_only)
+
+    if deadlines_only:
+        template = (
+            "{when} bạn có {due} đến hạn." if vi else "{when} you have {due} due."
+        )
+    elif lines:
+        template = (
+            "{when} bạn có {count} trên lịch và {due} đến hạn."
+            if vi
+            else "{when} you have {count} scheduled and {due} due."
+        )
+    else:
+        template = (
+            "{when} bạn chưa có lịch theo giờ, nhưng có {due} đến hạn."
+            if vi
+            else "{when} you have nothing scheduled, but {due} due."
+        )
+    summary = _say(
+        template,
+        when=when,
+        count=_count(len(lines), "mục", "item", lang),
+        due=_count(len(context.deadlines), "việc", "task", lang),
+    )
+    # Give both lists space on a short voice turn, preserving the full counts.
+    examples = []
+    for i in range(SCHEDULE_ITEMS):
+        if i < len(separate):
+            examples.append(_deadline_line(separate[i], week, lang))
+        if i < len(lines):
+            examples.append(_calendar_line(lines[i], week, lang))
+    examples = examples[:SCHEDULE_ITEMS]
+    while examples:
+        more = len(separate) + len(lines) - len(examples)
+        tail = _more(more, "mục", "item", lang)
+        details = ". ".join(examples) + tail + "."
+        if word_count(summary) + word_count(details) <= MAX_WORDS:
+            return _say("{summary} {details}", summary=summary, details=details)
+        examples.pop()
+    return summary
 
 
 def running_timer_text(

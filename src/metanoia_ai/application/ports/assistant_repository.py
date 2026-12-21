@@ -11,6 +11,7 @@ from typing import Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from metanoia_ai.domain.agenda import DeadlineEntry
 from metanoia_ai.domain.briefing import FixedEntry, GoogleEntry, SlotEntry
 from metanoia_ai.domain.name_matching import NamedItem
 
@@ -22,6 +23,7 @@ class ScheduleRows:
     slots: tuple[SlotEntry, ...]
     fixed_tasks: tuple[FixedEntry, ...]
     events: tuple[GoogleEntry, ...]
+    deadlines: tuple[DeadlineEntry, ...] = ()
 
 
 class AssistantRepository(Protocol):
@@ -44,9 +46,14 @@ class AssistantRepository(Protocol):
         ...
 
     async def schedule(
-        self, user_id: UUID, start: datetime, end: datetime
+        self,
+        user_id: UUID,
+        start: datetime,
+        end: datetime,
+        *,
+        include_deadlines: bool = False,
     ) -> ScheduleRows:
-        """Everything that overlaps [start, end)."""
+        """Calendar items overlapping [start, end), optionally including due work."""
         ...
 
     async def startable_slot(

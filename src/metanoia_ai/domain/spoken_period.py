@@ -62,6 +62,40 @@ _NUMERIC_DATE = re.compile(
     r"(?<![\d/\-])(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})\s*/\s*(\d{1,2})(?:\s*/\s*(\d{2,4}))?)(?![\d/\-])"
 )
 _SPOKEN_DATE = re.compile(r"\b(?:ngay )?(\d{1,2}) thang (\d{1,2})(?: nam (\d{2,4}))?\b")
+# Match original words, not accent-folded Vietnamese ("mấy" would become "may").
+_MONTHS = {
+    alias: number
+    for number, name in enumerate(
+        [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ],
+        start=1,
+    )
+    for alias in (name, name[:3])
+}
+_MONTHS["sept"] = 9
+_MONTH = "|".join(_MONTHS)
+_ENGLISH_DATE = re.compile(
+    rf"\b(?:({_MONTH})\.?\s+(\d+)(?:st|nd|rd|th)?"
+    rf"|(\d+)(?:st|nd|rd|th)?\s+({_MONTH})\.?)"
+    r"(?:(?:,\s*|\s+)(\d{2,4})(?!:\d))?\b",
+    re.IGNORECASE | re.ASCII,
+)
+_DAY_SEPARATOR = r"\s*(?:or|and|to|[-–])\s*"
+_ANOTHER_DAY = r"\d{1,2}(?:st|nd|rd|th)?"
+_NEXT_DAY = re.compile(rf"{_DAY_SEPARATOR}{_ANOTHER_DAY}\b", re.IGNORECASE)
+_PREVIOUS_DAY = re.compile(rf"\b{_ANOTHER_DAY}{_DAY_SEPARATOR}$", re.IGNORECASE)
 _WEEK = re.compile(r"\b(tuan nay|tuan sau|this week|next week)\b")
 _UNCLEAR_DATE = re.compile(
     r"\b(?:ngay \d+|thang \d+|tuan \d+|tuan truoc|ngay kia|ngay mot|hom qua|"
@@ -79,6 +113,13 @@ def explicit_calendar_query(text: str, now: datetime) -> CalendarQuery | None:
         year, month, day, slash_day, slash_month, slash_year = match.groups()
         dates.append((day or slash_day, month or slash_month, year or slash_year))
     dates.extend(match.groups() for match in _SPOKEN_DATE.finditer(normalized))
+    for match in _ENGLISH_DATE.finditer(text):
+        month, day, day_first, month_last, year = match.groups()
+        if (day and _NEXT_DAY.match(text, match.end())) or (
+            day_first and _PREVIOUS_DAY.search(text, 0, match.start())
+        ):
+            return CalendarQuery(None)  # "December 27 or 28", "27–28 December"
+        dates.append((day or day_first, _MONTHS[(month or month_last).lower()], year))
     weeks = _WEEK.findall(normalized)
     if len(dates) + len(weeks) > 1:
         return CalendarQuery(None)
@@ -110,3 +151,46 @@ def explicit_calendar_query(text: str, now: datetime) -> CalendarQuery | None:
         )
     except OverflowError:
         return CalendarQuery(None)
+
+
+def agenda_query(text: str, now: datetime, zone: ZoneInfo) -> CalendarQuery | None:
+    """Refine read-only date queries with a day part. Leave action parsing alone."""
+    local = now.astimezone(zone)
+    query = explicit_calendar_query(text, local)
+    normalized = fold(text)
+    tomorrow = re.search(r"\b(?:mai|tomorrow)\b", normalized)
+    today = re.search(r"\b(?:hom nay|today)\b", normalized)
+    if today and tomorrow:
+        return CalendarQuery(None)
+    if query is None and not tomorrow:
+        return None  # today and its parts are already handled by period_range
+    if query is not None and query.window is None:
+        return query
+    relative_day = local.date() + timedelta(days=int(bool(tomorrow)))
+    if (
+        query
+        and query.window
+        and (today or tomorrow)
+        and (query.week or query.window.start.date() != relative_day)
+    ):
+        return CalendarQuery(None)
+    # In Vietnamese "tôi" (I) and "tới" (until) both fold to "toi" (evening).
+    markers = fold(re.sub(r"\b(?:tôi|tới)\b", "", text.lower()))
+    parts = [
+        period
+        for period, pattern in (
+            (SpokenPeriod.MORNING, r"\b(?:sang|morning)\b"),
+            (SpokenPeriod.AFTERNOON, r"\b(?:chieu|afternoon)\b"),
+            (
+                SpokenPeriod.EVENING,
+                r"\b(?:buoi toi|evening|toi (?:(?:ngay )?mai|ngay \d+|\d+))\b",
+            ),
+        )
+        if re.search(pattern, markers)
+    ]
+    if not parts:
+        return query
+    if len(parts) > 1 or (query and query.week):
+        return CalendarQuery(None)
+    day = query.window.start if query and query.window else local + timedelta(days=1)
+    return CalendarQuery(period_range(parts[0], day, zone))

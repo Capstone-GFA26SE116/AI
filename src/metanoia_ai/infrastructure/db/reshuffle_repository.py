@@ -34,6 +34,11 @@ _PERSONAL_SLOTS = """
            EXISTS (
                SELECT 1 FROM "FocusSession" fs WHERE fs."ScheduleSlotId" = s."Id"
            ) AS "Started",
+           (s."IsManualOverride" OR p."Status" IN ('Completed', 'Archived')
+            OR (s."SubTaskId" IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM "SubTask" st WHERE st."Id" = s."SubTaskId"
+                    AND st."TaskId" = t."Id" AND st."Status" = 'ToDo'
+            ))) AS "ReviewLocked",
            FALSE AS "IsGroup"
     FROM "ScheduleSlot" s
     JOIN "Task" t ON t."Id" = s."TaskId"
@@ -50,7 +55,7 @@ _GROUP_SLOTS = (
            EXISTS (
                SELECT 1 FROM "GroupFocusSession" gf WHERE gf."ScheduleSlotId" = s."Id"
            ) AS "Started",
-           TRUE AS "IsGroup"
+           TRUE AS "ReviewLocked", TRUE AS "IsGroup"
     FROM "ScheduleSlot" s
     JOIN "GroupTask" gt ON gt."Id" = s."GroupTaskId"
     WHERE """
@@ -127,6 +132,7 @@ def slot_row(r: Any) -> CalendarSlot:
         task_id=r.TaskId,
         subtask_id=r.SubTaskId,
         task_finished=r.TaskStatus in FINISHED_TASK,
+        review_locked=r.ReviewLocked,
     )
 
 

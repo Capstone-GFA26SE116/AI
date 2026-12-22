@@ -83,6 +83,7 @@ def slot(n: int, status: str, task_type="Flexible", task_status="ToDo", group=Fa
         SubTaskId=None,
         Started=False,
         IsGroup=group,
+        ReviewLocked=group,
     )
 
 

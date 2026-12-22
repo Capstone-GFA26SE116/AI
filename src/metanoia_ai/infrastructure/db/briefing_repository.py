@@ -99,9 +99,9 @@ GET_SESSIONS = text(f"""
 """)
 
 GET_K_BIAS = text("""
-    SELECT "DomainId", "KBias", "SampleCount"
-    FROM "UserDomainProfile"
-    WHERE "UserId" = :user_id
+    SELECT u."DomainId", u."KBias", u."SampleCount", d."Name" AS "DomainName"
+    FROM "UserDomainProfile" u JOIN "Domain" d ON d."Id" = u."DomainId"
+    WHERE u."UserId" = :user_id
 """)
 
 GET_HOURS = text("""
@@ -267,7 +267,7 @@ class SqlBriefingRepository:
             is_free_plan=row.PlanPrice is None or row.PlanPrice == 0,
             tasks=tasks,
             k_by_domain={
-                r.DomainId: DomainK(r.KBias, r.SampleCount)
+                r.DomainId: DomainK(r.KBias, r.SampleCount, r.DomainName)
                 for r in await execute(GET_K_BIAS, user)
             },
             productive_scores=scores,

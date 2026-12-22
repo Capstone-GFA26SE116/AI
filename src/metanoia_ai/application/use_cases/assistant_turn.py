@@ -24,9 +24,11 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from enum import StrEnum
 from string import Template
+from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from metanoia_ai.application.agenda_context import AgendaContextBuilder
 from metanoia_ai.application.llm_chat import ChatQuota, CheckedLLMCaller
 from metanoia_ai.application.ports.assistant_repository import AssistantRepository
 from metanoia_ai.application.ports.backend_reader import (
@@ -39,6 +41,11 @@ from metanoia_ai.application.ports.quota_repository import (
     Subscription,
 )
 from metanoia_ai.application.reason_writer import BadAnswerError, LLMCall
+from metanoia_ai.application.use_cases.analyze_workload import (
+    AnalyzeWorkload,
+    WorkloadReport,
+    workload_reply,
+)
 from metanoia_ai.application.use_cases.find_similar_tasks import SimilarTasksResult
 from metanoia_ai.application.use_cases.get_daily_briefing import Briefing
 from metanoia_ai.application.use_cases.plan_overrun import SlotNotFoundError
@@ -56,6 +63,11 @@ from metanoia_ai.application.use_cases.reshuffle import (
     InsertBlock,
     InsertResult,
     PostponeSlot,
+)
+from metanoia_ai.application.use_cases.review_schedule import (
+    ReviewSchedule,
+    asks_for_review,
+    review_reply,
 )
 from metanoia_ai.application.use_cases.send_task_chat_message import (
     AIUnavailableError,
@@ -75,19 +87,21 @@ from metanoia_ai.domain.assistant_tools import (
     parse_choice,
     router_schema,
 )
-from metanoia_ai.domain.briefing import falls_on, schedule_between
+from metanoia_ai.domain.briefing import schedule_between
 from metanoia_ai.domain.local_router import (
-    WRITE_PHRASES,
     LocalRouter,
     LocalSettings,
     asks_about_calendar_capabilities,
-    has_phrase,
+    asks_for_agenda,
+    asks_for_deadlines_only,
     local_choice,
+    spoken_period,
 )
 from metanoia_ai.domain.memory_text import mask_contact
 from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
 from metanoia_ai.domain.reshuffle import InsertPlan
+from metanoia_ai.domain.schedule_review import PeriodFeedback, ScheduleReview
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
 from metanoia_ai.domain.spoken_appointment import (
     spoken_appointment,
@@ -95,9 +109,11 @@ from metanoia_ai.domain.spoken_appointment import (
 )
 from metanoia_ai.domain.spoken_period import (
     SpokenPeriod,
+    agenda_query,
     explicit_calendar_query,
     period_range,
 )
+from metanoia_ai.domain.workload_query import resolve_followup, workload_query
 from metanoia_ai.prompts import load_prompt
 
 logger = logging.getLogger(__name__)
@@ -205,12 +221,14 @@ class TurnOption:
 @dataclass(frozen=True)
 class Turn:
     kind: TurnKind
-    tool: ToolName | None
+    tool: ToolName | Literal["workload", "schedule_review"] | None
     reply: str
     emotion: Emotion
     options: tuple[TurnOption, ...] = ()
     suggestions: tuple[str, ...] = ()
     action: PendingAction | None = None  # only for CONFIRM
+    workload: WorkloadReport | None = None
+    review: ScheduleReview | None = None
 
 
 @dataclass(frozen=True)
@@ -230,6 +248,8 @@ class TurnRequest:
     history: tuple[HistoryLine, ...]
     auth_header: str  # the user's own token, passed on to the Backend; never logged
     selected_id: UUID | None = None  # a pick from the previous "clarify" turn
+    workspace: bool = False
+    review_feedback: tuple[PeriodFeedback, ...] = ()
 
 
 def check_answer(text: str, min_confidence: float) -> ToolChoice:
@@ -280,10 +300,15 @@ class AssistantTurn:
         now: Callable[[], datetime],
         router: LocalRouter | None = None,
         reshuffle: Reshufflers | None = None,
+        workload: AnalyzeWorkload | None = None,
+        review: ReviewSchedule | None = None,
     ) -> None:
+        self.review = review
+        self.workload = workload
         self.router = router
         self.reshuffle = reshuffle
         self.repo = repo
+        self.agenda = AgendaContextBuilder(repo)
         self.quota_repo = quota_repo
         self.quota = ChatQuota(quota_repo, now=now)
         self.caller = caller
@@ -295,12 +320,99 @@ class AssistantTurn:
         self.settings = settings
         self.now = now
 
+    async def review_counts(self, user_id: UUID) -> tuple[int, int]:
+        """A private workspace hint. Never invoke the language model on page load."""
+        await self._plan(user_id)
+        if self.review is None:
+            raise PlanFeatureError("assistant")
+        review = await self.review.execute(user_id)
+        missed = sum(c.item.reason == "missed" for c in review.changes)
+        return len(review.changes) - missed, missed
+
     async def execute(self, request: TurnRequest) -> Turn:
         zone = await self.repo.get_time_zone(request.user_id)
         if zone is None:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        if request.workspace and self.review and asks_for_review(request.text):
+            try:
+                review = await self.review.execute(
+                    request.user_id, feedback=request.review_feedback
+                )
+            except Exception:
+                logger.exception("Schedule review failed")
+                return Turn(
+                    TurnKind.ANSWER,
+                    "schedule_review",
+                    say.source_error_text(request.language),
+                    Emotion.SAD,
+                )
+            return Turn(
+                TurnKind.ANSWER,
+                "schedule_review",
+                review_reply(review, request.language),
+                Emotion.NEUTRAL,
+                review=review,
+            )
+
+        if request.workspace and self.workload:
+            previous = ""
+            for line in request.history:
+                if line.role == "user":
+                    previous = resolve_followup(line.text, previous)
+            query = workload_query(request.text, now, previous)
+            if isinstance(query, str):
+                vi = request.language == Language.VI
+                if query == "hours":
+                    question = (
+                        "Việc mới cần khoảng bao nhiêu giờ? Ví dụ 20 giờ."
+                        if vi
+                        else "How many hours will it take? For example, 20 hours."
+                    )
+                else:
+                    question = (
+                        "Bạn ghi rõ ngày và buổi cần xem nhé. Ví dụ, nếu nghỉ sáng thứ Tư tuần sau thì sao?"
+                        if vi
+                        else "Please specify the date and time of day, for example, next Wednesday morning."
+                    )
+                return Turn(TurnKind.CLARIFY, "workload", question, Emotion.THINKING)
+            if query:
+                try:
+                    report = await self.workload.execute(request.user_id, query, now)
+                except Exception:
+                    logger.exception("Workspace analysis failed")
+                    return Turn(
+                        TurnKind.ANSWER,
+                        "workload",
+                        say.source_error_text(request.language),
+                        Emotion.SAD,
+                    )
+                review = None
+                reply = workload_reply(report, request.language, explain=query.explain)
+                if self.review and query.absence and not query.explain:
+                    try:
+                        review = await self.review.execute(
+                            request.user_id,
+                            query.absence,
+                            feedback=request.review_feedback,
+                        )
+                    except Exception:
+                        logger.exception("Could not review time off")
+                        reply += (
+                            " Chưa tải được đề xuất dời lịch."
+                            if request.language == Language.VI
+                            else " The move preview is unavailable."
+                        )
+                return Turn(
+                    TurnKind.ANSWER,
+                    "workload",
+                    reply,
+                    Emotion.NEUTRAL,
+                    review=review,
+                    workload=report,
+                )
 
         if asks_about_calendar_capabilities(request.text):
             return await self._run(
@@ -330,34 +442,18 @@ class AssistantTurn:
                 urgent_block, request, now, zone, self._calls_left(plan)
             )
 
-        if (
-            explicit_calendar_query(request.text, now) is not None
-            and (
-                has_phrase(
-                    request.text,
-                    ("lich", "schedule", "calendar", "phai lam", "can lam", "viec gi"),
-                )
-                or (
-                    request.history
-                    and request.history[-1].role == "assistant"
-                    and request.history[-1].text in CALENDAR_DATE_QUESTION.values()
-                )
-            )
-            and not has_phrase(
-                request.text,
-                (
-                    *WRITE_PHRASES,
-                    "chen",
-                    "doi",
-                    "doi lich",
-                    "sap xep",
-                    "move",
-                    "reschedule",
-                ),
-            )
+        explicit = explicit_calendar_query(request.text, now) is not None
+        if (explicit or self.settings.local is not None) and asks_for_agenda(
+            request.text,
+            explicit=explicit,
+            clarifying=bool(request.history)
+            and request.history[-1].role == "assistant"
+            and request.history[-1].text in CALENDAR_DATE_QUESTION.values(),
         ):
             return await self._run(
-                ToolChoice(ToolName.SCHEDULE_FOR, 1.0),
+                ToolChoice(
+                    ToolName.SCHEDULE_FOR, 1.0, period=spoken_period(request.text)
+                ),
                 request,
                 now,
                 zone,
@@ -460,6 +556,16 @@ class AssistantTurn:
         calls_left: int | None,
     ) -> Turn:
         lang = request.language
+        if (
+            request.workspace
+            and choice.tool in WRITE_TOOLS | RESHUFFLE_TOOLS | APPOINTMENT_TOOLS
+        ):
+            message = (
+                "Ở đây mình chỉ phân tích và tính thử. Bạn có thể chỉnh lịch trong mục Lịch làm việc."
+                if lang == Language.VI
+                else "This chat only previews changes. Open Schedule to edit your calendar."
+            )
+            return Turn(TurnKind.UNSUPPORTED, None, message, Emotion.NEUTRAL)
         if choice.tool is ToolName.UNSUPPORTED:
             return Turn(
                 TurnKind.UNSUPPORTED,
@@ -502,8 +608,24 @@ class AssistantTurn:
         match tool:
             case ToolName.TODAY_BRIEFING:
                 b = await self.briefing(user, lang)
+                # The briefing ranks estimated personal work. Check other open
+                # commitments before telling the user there is nothing to do.
+                if not b.top_tasks and not b.at_risk:
+                    today = period_range(SpokenPeriod.TODAY, now, zone)
+                    context = await self.agenda.build(user, today, now, zone)
+                    if context.deadlines or context.calendar.has_pending_proposal:
+                        return answer(
+                            say.agenda_text(
+                                context,
+                                SpokenPeriod.TODAY,
+                                lang,
+                                explicit=False,
+                                week=False,
+                                deadlines_only=False,
+                            )
+                        )
                 reply = say.today_briefing_text(
-                    len(b.schedule),
+                    len(b.schedule) + len(b.all_day),
                     [t.title for t in b.top_tasks],
                     len(b.at_risk),
                     lang,
@@ -516,7 +638,7 @@ class AssistantTurn:
                 return answer(reply, Emotion.NEUTRAL if lines else Emotion.HAPPY)
             case ToolName.SCHEDULE_FOR:
                 period = choice.period or SpokenPeriod.TODAY
-                explicit = explicit_calendar_query(request.text, now)
+                explicit = agenda_query(request.text, now, zone)
                 if explicit is not None and explicit.window is None:
                     return Turn(
                         TurnKind.CLARIFY,
@@ -529,31 +651,15 @@ class AssistantTurn:
                     if explicit and explicit.window
                     else period_range(period, now, zone)
                 )
-                rows = await self.repo.schedule(user, window.start, window.end)
-                schedule = schedule_between(
-                    rows.slots, rows.fixed_tasks, rows.events, window, now, zone
-                )
-                lines = [TimedLine(i.title, i.start) for i in schedule.items]
-                if explicit is not None:
-                    lines.extend(
-                        TimedLine(
-                            event.title, max(event.start, window.start), all_day=True
-                        )
-                        for event in rows.events
-                        if event.is_all_day
-                        and not event.is_cancelled
-                        and not event.is_created_by_metanoia
-                        and falls_on(event.start, event.end, window)
-                    )
-                    lines.sort(key=lambda item: item.at)
+                context = await self.agenda.build(user, window, now, zone)
                 return answer(
-                    say.schedule_text(
+                    say.agenda_text(
+                        context,
                         period,
-                        lines,
-                        zone,
                         lang,
-                        date_window=window if explicit else None,
+                        explicit=explicit is not None,
                         week=explicit.week if explicit else False,
+                        deadlines_only=asks_for_deadlines_only(request.text),
                     )
                 )
             case ToolName.RUNNING_TIMER:

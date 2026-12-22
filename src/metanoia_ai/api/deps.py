@@ -28,6 +28,7 @@ from metanoia_ai.application.reason_writer import (
     SlotReasonWriter,
     TemplateReasonWriter,
 )
+from metanoia_ai.application.use_cases.analyze_workload import AnalyzeWorkload
 from metanoia_ai.application.use_cases.apply_and_schedule import ApplyAndSchedule
 from metanoia_ai.application.use_cases.apply_project_breakdown import (
     ApplyProjectBreakdown,
@@ -89,6 +90,7 @@ from metanoia_ai.application.use_cases.reshuffle import (
     PostponeSlot,
     ReshuffleSettings,
 )
+from metanoia_ai.application.use_cases.review_schedule import ReviewSchedule
 from metanoia_ai.application.use_cases.save_task_memory import SaveTaskMemory
 from metanoia_ai.application.use_cases.send_project_chat_message import (
     DocumentLimits,
@@ -157,6 +159,7 @@ from metanoia_ai.infrastructure.db.similar_task_repository import (
 from metanoia_ai.infrastructure.db.work_profile_repository import (
     SqlWorkProfileRepository,
 )
+from metanoia_ai.infrastructure.db.workload_repository import SqlWorkloadRepository
 from metanoia_ai.infrastructure.files.excel_plan import read_plan
 from metanoia_ai.infrastructure.llm.fallback_client import FallbackLLMClient
 from metanoia_ai.infrastructure.llm.gemini_client import (
@@ -1015,6 +1018,15 @@ def get_assistant_turn(
         settings=assistant_settings(settings),
         now=now,
         router=local_router() if settings.assistant_local_router else None,
+        review=ReviewSchedule(
+            SqlReshuffleRepository(session), reshuffle_settings(settings), now
+        ),
+        workload=AnalyzeWorkload(
+            SqlWorkloadRepository(session),
+            Decimal(str(settings.kbias_initial)),
+            settings.schedule_round_minutes,
+            tuple(settings.lunch_breaks()),
+        ),
         reshuffle=Reshufflers(
             InsertBlock(
                 SqlReshuffleRepository(session), reshuffle_settings(settings), now

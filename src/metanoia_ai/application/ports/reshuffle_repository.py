@@ -25,6 +25,9 @@ class CalendarSlot:
     task_id: UUID | None = None
     subtask_id: UUID | None = None
     task_finished: bool = False  # the task is Done / Skipped
+    review_locked: bool = (
+        False  # manually positioned, closed project or finished subtask
+    )
 
 
 @dataclass(frozen=True)

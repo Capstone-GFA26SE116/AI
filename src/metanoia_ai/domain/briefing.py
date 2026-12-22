@@ -84,8 +84,13 @@ class ScheduleItem:
 @dataclass(frozen=True)
 class TodaySchedule:
     items: tuple[ScheduleItem, ...]  # sorted by start
-    all_day: tuple[str, ...]  # titles of all-day Google events
+    all_day_events: tuple[GoogleEntry, ...]
     has_pending_proposal: bool
+
+    @property
+    def all_day(self) -> tuple[str, ...]:
+        """The briefing needs only titles, while weekly views also need dates."""
+        return tuple(event.title for event in self.all_day_events)
 
 
 def today_range(now: datetime, time_zone: ZoneInfo) -> TimeRange:
@@ -151,22 +156,28 @@ def schedule_between(
             )
         )
 
+    # The Backend may already have placed a personal appointment as a slot.
+    placed = {i.task_id for i in items if i.kind is ScheduleKind.SLOT}
     for task in fixed_tasks:
-        if not task.is_skipped and falls_on(task.start, task.end, day):
+        if (
+            not task.is_skipped
+            and task.task_id not in placed
+            and falls_on(task.start, task.end, day)
+        ):
             items.append(
                 ScheduleItem(
                     ScheduleKind.FIXED, task.start, task.end, task.title, task.task_id
                 )
             )
 
-    all_day: list[tuple[datetime, str]] = []
+    all_day: list[GoogleEntry] = []
     for event in events:
         if event.is_cancelled or event.is_created_by_metanoia:
             continue
         if not falls_on(event.start, event.end, day):
             continue
         if event.is_all_day:
-            all_day.append((event.start, event.title))
+            all_day.append(event)
         else:
             items.append(
                 ScheduleItem(
@@ -177,7 +188,7 @@ def schedule_between(
     items.sort(key=lambda i: (i.start, i.end, i.title))
     return TodaySchedule(
         items=tuple(_in_zone(i, time_zone) for i in items),
-        all_day=tuple(title for _, title in sorted(all_day)),
+        all_day_events=tuple(sorted(all_day, key=lambda e: (e.start, e.title))),
         has_pending_proposal=pending,
     )
 

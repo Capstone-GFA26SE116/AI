@@ -8,8 +8,8 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, Field, StrictBool
 
 from metanoia_ai.api.auth import get_current_user_id
 from metanoia_ai.api.deps import get_assistant_turn
@@ -21,6 +21,7 @@ from metanoia_ai.api.routes.schedule import (
     to_insert_response,
     to_postpone_response,
 )
+from metanoia_ai.application.use_cases.analyze_workload import WorkloadReport
 from metanoia_ai.application.use_cases.assistant_turn import (
     ActionType,
     AssistantTurn,
@@ -51,6 +52,8 @@ from metanoia_ai.config import Settings, get_settings
 from metanoia_ai.domain.assistant_text import Emotion
 from metanoia_ai.domain.assistant_tools import ToolName
 from metanoia_ai.domain.models import Language
+from metanoia_ai.domain.schedule_review import PeriodFeedback, ScheduleReview
+from metanoia_ai.domain.work_profile import WorkPeriod
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
@@ -60,9 +63,16 @@ class HistoryItem(BaseModel):
     text: str = Field(min_length=1)
 
 
+class ReviewFeedback(BaseModel, extra="forbid"):
+    period: WorkPeriod
+    accepted: StrictBool
+
+
 class TurnBody(BaseModel):
     text: str = Field(min_length=1)
     language: Language = Language.VI
+    workspace: bool = False
+    review_feedback: list[ReviewFeedback] = Field(default_factory=list, max_length=20)
     history: list[HistoryItem] = Field(default_factory=list)
     selected_id: UUID | None = None  # the option picked after a "clarify" turn
 
@@ -101,7 +111,11 @@ class ActionResponse(BaseModel):
 
 class TurnResponse(BaseModel):
     kind: TurnKind
-    tool: ToolName | None
+    tool: ToolName | Literal["workload", "schedule_review"] | None
+    review: ScheduleReview | None = Field(default=None, exclude_if=lambda v: v is None)
+    workload: WorkloadReport | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     reply: str  # read aloud and shown; at most 60 words
     emotion: Emotion
     options: list[OptionResponse]  # only for "clarify", at most 3
@@ -137,6 +151,8 @@ def to_response(turn: Turn) -> TurnResponse:
     return TurnResponse(
         kind=turn.kind,
         tool=turn.tool,
+        workload=turn.workload,
+        review=turn.review,
         reply=turn.reply,
         emotion=turn.emotion,
         options=[OptionResponse(id=o.id, title=o.title) for o in turn.options],
@@ -157,6 +173,31 @@ def to_action(action: PendingAction) -> ActionResponse:
     return ActionResponse(**fields)
 
 
+class ScheduleHint(BaseModel):
+    conflicts: int
+    missed: int
+
+
+@router.get("/schedule-hint")
+async def schedule_hint(
+    response: Response,
+    user_id: Annotated[UUID, Depends(get_current_user_id)],
+    use_case: Annotated[AssistantTurn, Depends(get_assistant_turn)],
+) -> ScheduleHint:
+    """Only counts, never calendar details or changes."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        conflicts, missed = await use_case.review_counts(user_id)
+    except (PlanFeatureError, NoSubscriptionError) as error:
+        raise HTTPException(
+            status_code=403,
+            detail={"code": "plan_feature_locked", "feature": "assistant"},
+        ) from error
+    except UserNotFoundError as error:
+        raise HTTPException(status_code=404, detail="User not found") from error
+    return ScheduleHint(conflicts=conflicts, missed=missed)
+
+
 @router.post("/turn")
 async def post_turn(
     body: TurnBody,
@@ -174,6 +215,12 @@ async def post_turn(
         history=tuple(HistoryLine(h.role, h.text) for h in body.history),
         auth_header=request.headers.get("Authorization", ""),  # passed on only
         selected_id=body.selected_id,
+        workspace=body.workspace,
+        review_feedback=tuple(
+            PeriodFeedback(f.period, f.accepted) for f in body.review_feedback
+        )
+        if body.workspace
+        else (),
     )
     try:
         turn = await use_case.execute(turn_request)

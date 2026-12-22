@@ -220,7 +220,12 @@ def test_maps_rows():
             )
         ],
         str(GET_K_BIAS): [
-            SimpleNamespace(DomainId=domain, KBias=Decimal("1.400"), SampleCount=5)
+            SimpleNamespace(
+                DomainId=domain,
+                KBias=Decimal("1.400"),
+                SampleCount=5,
+                DomainName="Coding",
+            )
         ],
         str(GET_HOURS): [
             SimpleNamespace(HourOfDay=14, Score=Decimal("0.800"), Source="Learned")
@@ -275,7 +280,7 @@ def test_maps_rows():
     assert task.has_subtasks is True
     assert task.open_subtasks == (OpenSubtask(sub_open, 30),)
     assert task.sessions[0].subtask_id == sub_open
-    assert data.k_by_domain == {domain: DomainK(Decimal("1.400"), 5)}
+    assert data.k_by_domain == {domain: DomainK(Decimal("1.400"), 5, "Coding")}
     assert data.productive_scores == {14: Decimal("0.800")}
     assert data.has_productive_answer is True  # a Learned hour
     assert data.slots[0].status is SlotStatus.APPROVED

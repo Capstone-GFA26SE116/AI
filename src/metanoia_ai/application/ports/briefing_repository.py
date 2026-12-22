@@ -35,6 +35,7 @@ class DomainK:
 
     k_bias: Decimal
     sample_count: int
+    domain_name: str = ""
 
 
 @dataclass(frozen=True)

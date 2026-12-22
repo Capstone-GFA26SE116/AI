@@ -408,6 +408,85 @@ def spoken_period(text: str) -> SpokenPeriod:
     return SpokenPeriod.TODAY
 
 
+_DUE_TERMS = ("den han", "han chot", "het han", "deadline", "deadlines", "due")
+_CALENDAR_TERMS = ("lich", "schedule", "calendar", "meetings", "appointments")
+
+
+def asks_for_deadlines_only(text: str) -> bool:
+    return has_phrase(text, _DUE_TERMS) and not has_phrase(text, _CALENDAR_TERMS)
+
+
+def asks_for_agenda(text: str, *, explicit: bool, clarifying: bool) -> bool:
+    """A dated list of commitments is different from a risk or priority question."""
+    if has_phrase(
+        text,
+        (
+            *WRITE_PHRASES,
+            "chen",
+            "doi",
+            "doi lich",
+            "sap xep",
+            "xep lai",
+            "dat lich",
+            "chuyen lich",
+            "lui lich",
+            "move",
+            "postpone",
+            "reschedule",
+            "push back",
+            "missed",
+            "bi lo",
+            "lo mat",
+            "de mai",
+            "doi sang",
+            "nguy co",
+            "tre han",
+            "qua han",
+            "gap",
+            "at risk",
+            "overdue",
+            "urgent",
+            "milestone",
+            "cot moc",
+            "bam gio",
+            "timer",
+            "uu tien",
+            "nen lam",
+            "quan trong",
+            "should i",
+            "should we",
+            "work on first",
+        ),
+    ):
+        return False
+    if explicit and clarifying:
+        return True
+    if not explicit and not has_phrase(
+        text, ("hom nay", "today", *(p for p, _ in PERIOD_PHRASES))
+    ):
+        return False
+    # A general "hôm nay cần làm gì" belongs to the daily briefing.
+    if (explicit or has_phrase(text, ("mai", "tomorrow"))) and has_phrase(
+        text, ("phai lam", "can lam")
+    ):
+        return True
+    return has_phrase(
+        text,
+        (
+            *_DUE_TERMS,
+            *_CALENDAR_TERMS,
+            "viec gi",
+            "viec nao",
+            "cong viec",
+            "viec phai lam",
+            "task",
+            "tasks",
+            "what do i have",
+            "what work",
+        ),
+    )
+
+
 def is_write_request(text: str) -> bool:
     """Asks to do something (#7). "Tôi đã bắt đầu việc gì?" is a question, not a request."""
     if not has_phrase(text, WRITE_PHRASES):

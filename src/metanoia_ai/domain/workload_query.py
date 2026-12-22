@@ -7,7 +7,11 @@ from decimal import Decimal
 
 from metanoia_ai.domain.models import TimeRange
 from metanoia_ai.domain.name_matching import fold
-from metanoia_ai.domain.spoken_period import explicit_calendar_query
+from metanoia_ai.domain.spoken_period import (
+    HOURS,
+    SpokenPeriod,
+    explicit_calendar_query,
+)
 
 
 @dataclass(frozen=True)
@@ -27,6 +31,10 @@ _NEW = re.compile(
     r"\b(nhan them|nhan du an|nhan viec|take on|taking on|extra work|new project|fit in|them du an|nhan mot du an|nhan 1 du an)\b"
 )
 _OFF = re.compile(r"\b(nghi|xin nghi|off|unavailable)\b")
+_DIRECT_OFF = re.compile(
+    r"\b(?:toi|minh|tui) (?:se |phai |muon )?(?:nghi|ban) (?:buoi )?"
+    r"(?:sang|chieu|toi|ngay mai|mai|hom nay|thu|chu nhat|ca ngay|ngay \d+|\d+ \d+)\b"
+)
 _LOAD = re.compile(
     r"\b(qua tai|khoi luong|tai cong viec|con du suc|du thoi gian|viec nao (?:can |nen )?lam truoc|con (?:bao nhieu|may) gio (?:trong|ranh)|uu tien (?:du an|viec|cong viec)|du an nao (?:nen |can )?(?:lam truoc|uu tien)|workload|overloaded|capacity|prioriti[sz]e|which project first)\b"
 )
@@ -56,8 +64,25 @@ _WHY = {
 }
 _NEXT = {"con tuan sau", "tuan sau", "tuan sau thi sao", "what about next week"}
 _OFF_FOLLOWUP = re.compile(
-    r"(?:(?:buoi )?(?:sang|chieu|morning|afternoon) )?(?:thu (?:hai|ba|tu|nam|sau|bay|[2-7])|chu nhat|hom nay|mai|ngay mai|tomorrow|today|(?:ngay )?\d{1,2} (?:thang )?\d{1,2})(?: tuan (?:nay|sau))?"
+    r"(?:(?:buoi )?(?:sang|chieu|toi|morning|afternoon|evening) )?(?:thu (?:hai|ba|tu|nam|sau|bay|[2-7])|chu nhat|hom nay|mai|ngay mai|tomorrow|today|(?:ngay )?\d{1,2} (?:thang )?\d{1,2})(?: tuan (?:nay|sau))?"
 )
+
+
+def _parts(text: str) -> list[SpokenPeriod]:
+    # Remove the pronoun "tôi" and preposition "tới" before folding diacritics.
+    markers = fold(re.sub(r"\b(?:tôi|tới)\b", "", text.lower()))
+    return [
+        period
+        for period, pattern in (
+            (SpokenPeriod.MORNING, r"\b(sang|morning)\b"),
+            (SpokenPeriod.AFTERNOON, r"\b(chieu|afternoon)\b"),
+            (
+                SpokenPeriod.EVENING,
+                r"\b(evening|buoi toi|ban toi|nghi toi|toi nay|toi mai)\b",
+            ),
+        )
+        if re.search(pattern, markers)
+    ]
 
 
 def resolve_followup(text: str, previous: str) -> str:
@@ -80,7 +105,12 @@ def resolve_followup(text: str, previous: str) -> str:
         )
     if question in _WHY:
         return previous
-    if _OFF.search(prior) and _OFF_FOLLOWUP.fullmatch(question):
+    if (_OFF.search(prior) or _DIRECT_OFF.search(prior)) and _OFF_FOLLOWUP.fullmatch(
+        question
+    ):
+        parts = _parts(previous)
+        if len(parts) == 1 and not _parts("Nếu nghỉ " + text):
+            return f"Nếu nghỉ {parts[0].value} {text}"
         return "Nếu nghỉ " + text
     return text
 
@@ -94,8 +124,11 @@ def workload_query(
     question = fold(text)
     new = bool(_NEW.search(question))
     off = bool(
-        _OFF.search(question)
-        and re.search(r"\b(neu|anh huong|if|affected|what happens)\b", question)
+        (
+            _OFF.search(question)
+            and re.search(r"\b(neu|anh huong|if|affected|what happens)\b", question)
+        )
+        or _DIRECT_OFF.search(question)
     )
     if not (new or off or _LOAD.search(question)):
         return None
@@ -112,6 +145,8 @@ def workload_query(
             for i, pattern in enumerate(_WEEKDAY)
             if re.search(rf"\b({pattern})\b", question)
         ]
+        if len(weekdays) > 1:
+            return "date"
         if len(weekdays) == 1:
             day = monday + timedelta(days=weekdays[0] + (7 if next_week else 0))
             if (
@@ -124,20 +159,18 @@ def workload_query(
             day = date_query.window.start
         elif re.search(r"\b(mai|tomorrow)\b", question):
             day = first + timedelta(days=1)
-        elif re.search(r"\b(hom nay|today|sang nay|chieu nay)\b", question):
+        elif re.search(r"\b(hom nay|today|sang nay|chieu nay|toi nay)\b", question):
             day = first
         else:
             return "date"
-        morning = bool(re.search(r"\b(sang|morning)\b", question))
-        afternoon = bool(re.search(r"\b(chieu|afternoon)\b", question))
-        if (
-            morning
-            and afternoon
-            or re.search(r"\d+\s*(?:h|gio|am|pm)\b|\d+:\d+", question + " " + text)
+        parts = _parts(text)
+        if len(parts) > 1 or re.search(
+            r"\d+\s*(?:h|gio|am|pm)\b|\d+:\d+", question + " " + text
         ):
             return "date"
-        left = max(now, day + timedelta(hours=12 if afternoon else 0))
-        right = day + timedelta(hours=12 if morning else 24)
+        first_hour, last_hour = HOURS[parts[0] if parts else SpokenPeriod.TODAY]
+        left = max(now, day + timedelta(hours=first_hour))
+        right = day + timedelta(hours=last_hour)
         if (
             right <= left
             or day < start.replace(hour=0, minute=0, second=0, microsecond=0)

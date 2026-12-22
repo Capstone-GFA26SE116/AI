@@ -129,7 +129,7 @@ def test_absence_releases_booked_credit_and_lists_conflicts_without_changes():
 
 def test_next_wednesday_uses_local_monday_and_the_next_week():
     r = run(Snapshot(), "Nếu nghỉ sáng thứ Tư tuần sau thì việc nào bị ảnh hưởng?")
-    assert r.absence.start == at(0) + timedelta(days=5)
+    assert r.absence.start == at(6) + timedelta(days=5)
     assert r.free_minutes == 2160
 
 
@@ -253,7 +253,7 @@ def test_why_rebuilds_the_amount_and_explains_the_earliest_deadline():
 def test_day_off_can_be_clarified_and_conflicting_windows_are_rejected():
     assert run(
         Snapshot(), "Sáng thứ Tư tuần sau", "Nếu nghỉ thì sao?"
-    ).absence.start == at(0) + timedelta(days=5)
+    ).absence.start == at(6) + timedelta(days=5)
     assert workload_query("Ngày mai tuần sau có quá tải không?", NOW) == "date"
 
 
@@ -262,3 +262,32 @@ def test_iso_deadline_work_estimate_and_out_of_window_appointments():
         run(Snapshot(), "Nếu nhận thêm 20 giờ trước 2026-11-02?").extra_minutes == 1200
     )
     assert workload_query("Nếu nhận thêm 20 giờ trước 2026-11-31?", NOW) == "date"
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("Tôi bận sáng mai", 6, 12),
+        ("Tui bận chiều mai", 12, 18),
+        ("Tôi bận tối mai", 18, 24),
+        ("Tôi bận cả ngày mai", 0, 24),
+    ],
+)
+def test_absence_is_scoped_to_the_spoken_period(text, start, end):
+    day = at(0) + timedelta(days=1)
+    assert run(Snapshot(), text).absence == TimeRange(
+        day + timedelta(hours=start), day + timedelta(hours=end)
+    )
+
+
+def test_date_followup_keeps_the_requested_period_unless_explicitly_replaced():
+    assert workload_query("Tôi bận sáng", NOW) == "date"
+    day = at(0) + timedelta(days=5)
+    assert run(Snapshot(), "Thứ Tư tuần sau", "Tôi bận sáng").absence == TimeRange(
+        day + timedelta(hours=6), day + timedelta(hours=12)
+    )
+    assert run(
+        Snapshot(), "Chiều thứ Tư tuần sau", "Tôi bận sáng"
+    ).absence == TimeRange(day + timedelta(hours=12), day + timedelta(hours=18))
+    assert workload_query("Tôi bận sáng và chiều mai", NOW) == "date"
+    assert workload_query("Tôi bận thứ Hai và thứ Tư tuần sau", NOW) == "date"

@@ -90,6 +90,7 @@ from metanoia_ai.application.use_cases.reshuffle import (
     PostponeSlot,
     ReshuffleSettings,
 )
+from metanoia_ai.application.use_cases.review_schedule import ReviewSchedule
 from metanoia_ai.application.use_cases.save_task_memory import SaveTaskMemory
 from metanoia_ai.application.use_cases.send_project_chat_message import (
     DocumentLimits,
@@ -1017,6 +1018,9 @@ def get_assistant_turn(
         settings=assistant_settings(settings),
         now=now,
         router=local_router() if settings.assistant_local_router else None,
+        review=ReviewSchedule(
+            SqlReshuffleRepository(session), reshuffle_settings(settings), now
+        ),
         workload=AnalyzeWorkload(
             SqlWorkloadRepository(session),
             Decimal(str(settings.kbias_initial)),

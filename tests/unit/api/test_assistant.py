@@ -240,3 +240,123 @@ def test_workspace_reads_only_jwt_owner_and_serializes_local_time():
     assert body["workload"]["window"]["start"] == NOW.isoformat()
     assert body["workload"]["balance_minutes"] == 420
     assert repo.reads[0][0] == USER_ID and not llm.prompts
+
+
+def test_review_is_scoped_to_workspace_token_and_never_spends_quota():
+    from metanoia_ai.application.use_cases.review_schedule import ReviewSchedule
+    from tests.unit.application.test_reshuffle_use_cases import (
+        SETTINGS,
+        FakeRepo,
+        data,
+        row,
+    )
+    from tests.unit.application.test_workspace import Snapshot, analyzer
+
+    client, quota, llm, _ = make_client(local=True, calls_used=30)
+    before = quota.calls_used.copy()
+    uc = app.dependency_overrides[get_assistant_turn]()
+    work = row(
+        1,
+        NOW + timedelta(days=3, hours=1),
+        NOW + timedelta(days=3, hours=2),
+        deadline=NOW + timedelta(days=5),
+    )
+    repo = FakeRepo(data([work]), user=USER_ID)
+    uc.review = ReviewSchedule(repo, SETTINGS, lambda: NOW)
+    uc.workload = analyzer(Snapshot())
+    body = {
+        "workspace": True,
+        "text": "Tôi bận sáng thứ Hai tuần sau",
+        "user_id": str(uuid4()),
+    }
+    assert client.post(URL, json=body).status_code == 401
+    response = client.post(URL, headers=auth(), json=body)
+    assert response.status_code == 200
+    result = response.json()
+    assert (
+        result["action"] is None
+        and result["workload"]["absence"] == result["review"]["absence"]
+    )
+    (change,) = result["review"]["changes"]
+    assert change["item"]["status"] == "approved" and change["proposed"][
+        "start"
+    ].endswith("+07:00")
+    assert repo.calls[0][0] == USER_ID and not llm.prompts
+    scan = client.post(
+        URL,
+        headers=auth(),
+        json={"workspace": True, "text": "Rà soát lịch và đề xuất đổi giờ"},
+    ).json()
+    assert scan["tool"] == "schedule_review" and not scan["review"]["changes"]
+    assert not llm.prompts
+    assert before == quota.calls_used
+
+
+def test_hint_is_private_free_and_has_no_slot_details():
+    from dataclasses import replace
+
+    from metanoia_ai.application.use_cases.review_schedule import ReviewSchedule
+    from tests.unit.application.test_reshuffle_use_cases import (
+        SETTINGS,
+        FakeRepo,
+        data,
+        row,
+    )
+
+    client, quota, llm, _ = make_client(local=True, calls_used=30)
+    before = quota.calls_used.copy()
+    uc = app.dependency_overrides[get_assistant_turn]()
+    missed = row(1, NOW - timedelta(hours=2), NOW - timedelta(hours=1))
+    repo = FakeRepo(data([missed]), user=USER_ID)
+    uc.review = ReviewSchedule(repo, SETTINGS, lambda: NOW)
+    url = "/assistant/schedule-hint"
+    assert client.get(url).status_code == 401
+    response = client.get(url, headers=auth())
+    assert response.status_code == 200 and response.json() == {
+        "conflicts": 0,
+        "missed": 1,
+    }
+    assert "no-store" in response.headers["Cache-Control"]
+    uc.settings = replace(uc.settings, plans=frozenset())
+    assert client.get(url, headers=auth()).status_code == 403
+    assert before == quota.calls_used and not llm.prompts and len(repo.calls) == 1
+
+
+def test_workspace_review_uses_only_bounded_period_feedback_and_keeps_it_out_of_chat():
+    from metanoia_ai.application.use_cases.review_schedule import ReviewSchedule
+    from tests.unit.application.test_reshuffle_use_cases import (
+        SETTINGS,
+        FakeRepo,
+        data,
+        row,
+    )
+
+    client, _, llm, _ = make_client(local=True)
+    uc = app.dependency_overrides[get_assistant_turn]()
+    missed = row(
+        1,
+        NOW - timedelta(hours=2),
+        NOW - timedelta(hours=1),
+        deadline=NOW + timedelta(hours=8),
+    )
+    repo = FakeRepo(data([missed]), user=USER_ID)
+    uc.review = ReviewSchedule(repo, SETTINGS, lambda: NOW)
+    body = {"workspace": True, "text": "Rà soát lịch"}
+    vote = {"period": "afternoon", "accepted": True}
+
+    def post(votes):
+        return client.post(URL, headers=auth(), json={**body, "review_feedback": votes})
+
+    before = post([]).json()["review"]["changes"][0]
+    after = post([vote, vote]).json()["review"]["changes"][0]
+    assert before["proposed"] == after["without_feedback"]
+    assert after["proposed"]["start"].endswith("13:00:00+07:00")
+    assert post([]).json()["review"]["changes"][0] == before
+    for invalid in [
+        [vote] * 21,
+        [{**vote, "period": "week"}],
+        [{**vote, "accepted": "true"}],
+        [{**vote, "title": "personal"}],
+    ]:
+        assert post(invalid).status_code == 422
+    assert not llm.prompts and len(repo.calls) == 3

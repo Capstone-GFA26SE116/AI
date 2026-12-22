@@ -64,6 +64,11 @@ from metanoia_ai.application.use_cases.reshuffle import (
     InsertResult,
     PostponeSlot,
 )
+from metanoia_ai.application.use_cases.review_schedule import (
+    ReviewSchedule,
+    asks_for_review,
+    review_reply,
+)
 from metanoia_ai.application.use_cases.send_task_chat_message import (
     AIUnavailableError,
 )
@@ -96,6 +101,7 @@ from metanoia_ai.domain.memory_text import mask_contact
 from metanoia_ai.domain.models import Language, TimeRange
 from metanoia_ai.domain.name_matching import MatchKind, NamedItem, match_name
 from metanoia_ai.domain.reshuffle import InsertPlan
+from metanoia_ai.domain.schedule_review import PeriodFeedback, ScheduleReview
 from metanoia_ai.domain.similar_tasks import SimilarOutcome
 from metanoia_ai.domain.spoken_appointment import (
     spoken_appointment,
@@ -215,13 +221,14 @@ class TurnOption:
 @dataclass(frozen=True)
 class Turn:
     kind: TurnKind
-    tool: ToolName | Literal["workload"] | None
+    tool: ToolName | Literal["workload", "schedule_review"] | None
     reply: str
     emotion: Emotion
     options: tuple[TurnOption, ...] = ()
     suggestions: tuple[str, ...] = ()
     action: PendingAction | None = None  # only for CONFIRM
     workload: WorkloadReport | None = None
+    review: ScheduleReview | None = None
 
 
 @dataclass(frozen=True)
@@ -242,6 +249,7 @@ class TurnRequest:
     auth_header: str  # the user's own token, passed on to the Backend; never logged
     selected_id: UUID | None = None  # a pick from the previous "clarify" turn
     workspace: bool = False
+    review_feedback: tuple[PeriodFeedback, ...] = ()
 
 
 def check_answer(text: str, min_confidence: float) -> ToolChoice:
@@ -293,7 +301,9 @@ class AssistantTurn:
         router: LocalRouter | None = None,
         reshuffle: Reshufflers | None = None,
         workload: AnalyzeWorkload | None = None,
+        review: ReviewSchedule | None = None,
     ) -> None:
+        self.review = review
         self.workload = workload
         self.router = router
         self.reshuffle = reshuffle
@@ -310,12 +320,42 @@ class AssistantTurn:
         self.settings = settings
         self.now = now
 
+    async def review_counts(self, user_id: UUID) -> tuple[int, int]:
+        """A private workspace hint. Never invoke the language model on page load."""
+        await self._plan(user_id)
+        if self.review is None:
+            raise PlanFeatureError("assistant")
+        review = await self.review.execute(user_id)
+        missed = sum(c.item.reason == "missed" for c in review.changes)
+        return len(review.changes) - missed, missed
+
     async def execute(self, request: TurnRequest) -> Turn:
         zone = await self.repo.get_time_zone(request.user_id)
         if zone is None:
             raise UserNotFoundError(str(request.user_id))
         now = self.now().astimezone(zone)
         plan = await self._plan(request.user_id)
+
+        if request.workspace and self.review and asks_for_review(request.text):
+            try:
+                review = await self.review.execute(
+                    request.user_id, feedback=request.review_feedback
+                )
+            except Exception:
+                logger.exception("Schedule review failed")
+                return Turn(
+                    TurnKind.ANSWER,
+                    "schedule_review",
+                    say.source_error_text(request.language),
+                    Emotion.SAD,
+                )
+            return Turn(
+                TurnKind.ANSWER,
+                "schedule_review",
+                review_reply(review, request.language),
+                Emotion.NEUTRAL,
+                review=review,
+            )
 
         if request.workspace and self.workload:
             previous = ""
@@ -349,11 +389,28 @@ class AssistantTurn:
                         say.source_error_text(request.language),
                         Emotion.SAD,
                     )
+                review = None
+                reply = workload_reply(report, request.language, explain=query.explain)
+                if self.review and query.absence and not query.explain:
+                    try:
+                        review = await self.review.execute(
+                            request.user_id,
+                            query.absence,
+                            feedback=request.review_feedback,
+                        )
+                    except Exception:
+                        logger.exception("Could not review time off")
+                        reply += (
+                            " Chưa tải được đề xuất dời lịch."
+                            if request.language == Language.VI
+                            else " The move preview is unavailable."
+                        )
                 return Turn(
                     TurnKind.ANSWER,
                     "workload",
-                    workload_reply(report, request.language, explain=query.explain),
+                    reply,
                     Emotion.NEUTRAL,
+                    review=review,
                     workload=report,
                 )
 

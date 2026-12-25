@@ -147,15 +147,6 @@ class SchedulingImpact:
 
 
 @dataclass(frozen=True)
-class DurationExample:
-    task_id: UUID
-    task_title: str | None
-    learned_at: datetime
-    estimated_minutes: int
-    actual_minutes: int
-
-
-@dataclass(frozen=True)
 class DailyRhythm:
     first_start: str | None
     last_end: str | None

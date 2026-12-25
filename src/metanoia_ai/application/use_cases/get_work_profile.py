@@ -22,7 +22,6 @@ from metanoia_ai.domain.work_profile import (
     EMPTY_PERIOD_STATS,
     MIN_PERIOD_SAMPLES,
     DailyRhythm,
-    DurationExample,
     LearningUpdate,
     SchedulingExample,
     SchedulingImpact,
@@ -50,7 +49,7 @@ class WorkProfile:
     periods_by_domain: dict[UUID, tuple[WorkPeriodStats, ...]]
     minimum_period_samples: int
     latest_update: LearningUpdate | None
-    recent_duration_examples: tuple[DurationExample, ...]
+    recent_duration_examples: tuple[LearningUpdate, ...]
     daily_rhythm: DailyRhythm
 
 
@@ -100,16 +99,20 @@ class GetWorkProfile:
             if domain_id is None or domain.domain_id == domain_id
         }
         latest = await self.repo.latest_update(user_id, domain_id)
-        if latest is not None:
-            latest = replace(
-                latest,
+
+        def with_impact(update: LearningUpdate) -> LearningUpdate:
+            # Replay the same estimate with the two recorded factors. This is
+            # a comparison under today's plan, not a claim about a past booking.
+            return replace(
+                update,
                 scheduling_impact=SchedulingImpact(
                     EXAMPLE_MINUTES,
-                    self.example_minutes(Decimal(str(latest.previous_k)), until),
-                    self.example_minutes(Decimal(str(latest.current_k)), until),
+                    self.example_minutes(Decimal(str(update.previous_k)), until),
+                    self.example_minutes(Decimal(str(update.current_k)), until),
                     subscription is not None and not subscription.is_free,
                 ),
             )
+
         examples = (
             await self.repo.recent_durations(user_id, since, until, domain_id)
             if domain_id is not None
@@ -127,8 +130,8 @@ class GetWorkProfile:
             domains,
             periods,
             MIN_PERIOD_SAMPLES,
-            latest,
-            examples,
+            with_impact(latest) if latest else None,
+            tuple(with_impact(update) for update in examples),
             daily_rhythm(intervals, since, midnight, zone, MIN_RHYTHM_DAYS),
         )
 

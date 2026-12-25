@@ -291,3 +291,79 @@ def test_date_followup_keeps_the_requested_period_unless_explicitly_replaced():
     ).absence == TimeRange(day + timedelta(hours=12), day + timedelta(hours=18))
     assert workload_query("Tôi bận sáng và chiều mai", NOW) == "date"
     assert workload_query("Tôi bận thứ Hai và thứ Tư tuần sau", NOW) == "date"
+
+
+@pytest.mark.parametrize(
+    ("text", "start", "end"),
+    [
+        ("Tôi bận sáng mai từ 8 đến 10", (8, 0), (10, 0)),
+        ("Tôi bận sáng mai từ 8.30 đến 9.30", (8, 30), (9, 30)),
+        ("Tôi bận từ 8h30 đến 9h30 sáng mai", (8, 30), (9, 30)),
+        ("Tôi bận sáng mai 8h30 đến 9h30", (8, 30), (9, 30)),
+        ("Tôi bận từ 08:30 đến 10:00 sáng mai", (8, 30), (10, 0)),
+        ("Tôi bận chiều mai từ 1 giờ đến 3 giờ", (13, 0), (15, 0)),
+        ("Tôi bận sáng mai từ 10 đến 12", (10, 0), (12, 0)),
+        ("Nếu nghỉ ngày mai từ 13:15 đến 14:30 thì sao?", (13, 15), (14, 30)),
+    ],
+)
+def test_partial_absence_does_not_block_a_whole_period(text, start, end):
+    report = run(Snapshot(), text)
+    tomorrow = timedelta(days=1)
+    assert report.absence == TimeRange(at(*start) + tomorrow, at(*end) + tomorrow)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tôi bận sáng mai và sáng thứ Tư tuần sau",
+        "Nếu nghỉ sáng thứ Tư 31/02 thì sao?",
+        "Tôi bận ngày mai từ 1:00 đến 3:00 PM",
+        "Tôi bận sáng mai từ 10 đến 8",
+        "Tôi bận sáng mai 08:70 đến 09:30",
+        "Tôi bận sáng mai lúc 8h30",
+        "Tôi bận sáng mai từ 8 đến 9 và 10 đến 11",
+        "Tôi bận sáng mai 13:00 đến 15:00",
+        "Tôi bận sáng mai và hôm nay",
+        "Tôi bận sáng mai từ 8 đến 9 giờ 30 phút",
+    ],
+)
+def test_ambiguous_absence_does_not_generate_a_move(text):
+    assert workload_query(text, NOW) == "date"
+
+
+def test_partial_absence_affects_only_intersecting_bookings_and_restores_capacity():
+    booked = tuple(
+        SlotEntry(uuid4(), title, at(start), at(end), SlotStatus.APPROVED)
+        for title, start, end in [
+            ("First", 9, 10),
+            ("Middle", 10, 11),
+            ("Last", 11, 12),
+        ]
+    )
+    repo = Snapshot(slots=booked)
+    report = run(repo, "Tôi bận sáng nay từ 10 đến 11")
+    assert report.affected == ("Middle",)
+    assert report.absence == TimeRange(at(10), at(11))
+    assert run(repo).affected == ()
+
+
+def test_chat_previews_only_the_requested_interval_and_clarifies_before_review():
+    from unittest.mock import AsyncMock
+
+    from metanoia_ai.domain.schedule_review import ScheduleReview
+
+    uc, *_ = setup(local=True)
+    uc.workload = analyzer(Snapshot())
+    absence = TimeRange(at(10), at(11))
+    uc.review = AsyncMock()
+    uc.review.execute.return_value = ScheduleReview((), (), at(17), absence)
+    request = TurnRequest(
+        USER, "Tôi bận sáng nay từ 10 đến 11", Language.VI, (), AUTH, workspace=True
+    )
+    unclear = asyncio.run(uc.execute(replace(request, text="Tôi bận sáng nay từ 11 đến 10")))
+    assert unclear.kind == TurnKind.CLARIFY
+    uc.review.execute.assert_not_awaited()
+    answer = asyncio.run(uc.execute(request))
+    uc.review.execute.assert_awaited_once_with(USER, absence, feedback=())
+    assert answer.review.absence == answer.workload.absence == absence
+    assert answer.action is None

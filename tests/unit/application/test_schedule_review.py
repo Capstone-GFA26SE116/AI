@@ -159,6 +159,11 @@ def test_feedback_changes_only_the_proposal_with_a_same_day_alternative():
         assert learned.without_feedback == baseline.proposed
         assert learned.proposed == TimeRange(at(13), at(14))
         assert learned.item == baseline.item
+        assert baseline.evidence.original_score is None
+        assert baseline.evidence.selected_score is None
+        assert (learned.evidence.original_score, learned.evidence.selected_score) == (
+            (0, 2) if votes == (yes, yes) else (-2, 0)
+        )
 
 
 def test_feedback_never_overrides_deadlines_or_reserves_another_day():
@@ -183,3 +188,55 @@ def test_absence_keeps_scope_when_learning():
     )
     assert move.without_feedback.start == at(10, 15)
     assert move.proposed.start == at(15, 15)
+
+
+def test_explains_short_gap_and_earliest_fit_after_conflict():
+    event = GoogleEvent("Customer", at(10), at(11), False, False, False)
+    work = row(1, at(10), at(11), deadline=at(15))
+    (move,) = preview(data([work], events=[event])).changes
+    proof = move.evidence
+    assert proof.search_after == at(11)
+    assert proof.buffer_minutes == 15
+    assert proof.longest_short_gap == TimeRange(at(11, 15), at(12))
+    assert proof.selected_gap == TimeRange(at(13), at(15))
+    assert move.proposed == TimeRange(at(13), at(14))
+
+
+def test_short_gap_is_clipped_to_deadline_and_never_fabricated():
+    for deadline, expected in [
+        (at(11, 40), TimeRange(at(11, 15), at(11, 40))),
+        (at(11), None),
+    ]:
+        work = row(1, at(10), at(11), deadline=deadline)
+        (move,) = preview(data([work]), TimeRange(at(10), at(11))).changes
+        assert move.proposed is None and move.evidence.selected_gap is None
+        assert move.evidence.longest_short_gap == expected
+
+
+def test_evidence_tracks_the_actual_personalized_slot():
+    (move,) = with_feedback([row(1, at(7), at(8))], *(("afternoon", True),) * 2)
+    assert move.without_feedback.start == at(9, 5)
+    assert move.evidence.selected_gap.start == move.proposed.start == at(13)
+    assert move.evidence.longest_short_gap is None
+
+
+def test_partial_absence_preserves_touching_slots_and_does_not_split_a_task():
+    absence = TimeRange(at(9, 30, days=1), at(10, 30, days=1))
+    slots = [
+        row(1, at(8, days=1), at(9, 30, days=1)),
+        row(2, at(9, 30, days=1), at(10, 30, days=1)),
+        row(3, at(10, 30, days=1), at(11, 30, days=1)),
+    ]
+    (change,) = preview(data(slots), absence).changes
+    assert change.item.slot_id == slots[1].slot_id
+    assert change.proposed == TimeRange(at(13, days=1), at(14, days=1))
+
+
+def test_no_capacity_even_with_positive_feedback_keeps_original_time():
+    slots = [
+        row(1, at(7), at(8), deadline=at(17)),
+        row(2, at(9), at(17), is_group=True),
+    ]
+    (change,) = with_feedback(slots, *(("afternoon", True),) * 2)
+    assert change.proposed is None and change.without_feedback is None
+    assert change.item.current == TimeRange(at(7), at(8))

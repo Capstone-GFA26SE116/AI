@@ -3,14 +3,13 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from metanoia_ai.domain.free_time import TimeRange
 from metanoia_ai.domain.models import TaskType
 from metanoia_ai.domain.productive_hours import FocusSample
 from metanoia_ai.domain.work_profile import (
-    DurationExample,
     LearningUpdate,
     WorkDomain,
     WorkSettings,
@@ -82,7 +81,7 @@ GET_RECENT_DURATIONS = text(
     LEARNING_ROWS
     + ' AND l."CreatedAt" >= :since AND l."CreatedAt" < :until'
     + ORDER_LEARNING
-    + " LIMIT 3"
+    + " LIMIT 10"
 )
 
 GET_RHYTHM = text("""
@@ -170,6 +169,10 @@ class SqlWorkProfileRepository:
         ).one_or_none()
         if row is None:
             return None
+        return self._update(row)
+
+    @staticmethod
+    def _update(row: Row) -> LearningUpdate:
         return LearningUpdate(
             row.TaskId,
             row.Title,
@@ -184,7 +187,7 @@ class SqlWorkProfileRepository:
 
     async def recent_durations(
         self, user_id: UUID, since: datetime, until: datetime, domain_id: UUID
-    ) -> tuple[DurationExample, ...]:
+    ) -> tuple[LearningUpdate, ...]:
         rows = await self.session.execute(
             GET_RECENT_DURATIONS,
             {
@@ -194,12 +197,7 @@ class SqlWorkProfileRepository:
                 "domain_id": domain_id,
             },
         )
-        return tuple(
-            DurationExample(
-                r.TaskId, r.Title, r.CreatedAt, r.EstimatedMinutes, r.ActualMinutes
-            )
-            for r in rows
-        )
+        return tuple(self._update(row) for row in rows)
 
     async def rhythm_intervals(
         self, user_id: UUID, since: datetime, until: datetime

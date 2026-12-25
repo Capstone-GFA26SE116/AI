@@ -16,7 +16,6 @@ from metanoia_ai.config import get_settings
 from metanoia_ai.domain.models import TaskType, TimeRange
 from metanoia_ai.domain.productive_hours import FocusSample, StopReason
 from metanoia_ai.domain.work_profile import (
-    DurationExample,
     LearningUpdate,
     WorkDomain,
     WorkSettings,
@@ -167,7 +166,7 @@ def test_schedule_example_respects_plan(client, repo, price, minutes, source):
 def test_recent_examples_and_rhythm_use_distinct_filters(client, repo):
     task_id = uuid4()
     repo.recent_durations.return_value = (
-        DurationExample(task_id, "Banner", NOW, 60, 85),
+        LearningUpdate(task_id, "Banner", DESIGN, "Design", NOW, 60, 85, 1.3, 1.323),
     )
     repo.rhythm_intervals.return_value = tuple(
         TimeRange(start, start + timedelta(hours=7, minutes=30))
@@ -205,3 +204,62 @@ def test_rhythm_splits_a_session_at_local_midnight():
         "12:30",
         2,
     )
+
+
+@pytest.mark.parametrize("price,applies", [(99, True), (0, False), (None, False)])
+def test_history_replays_logged_factors_with_one_reference_task(
+    client, repo, price, applies
+):
+    repo.quota.get_subscription.return_value = (
+        None if price is None else Subscription(uuid4(), price, 30, 0)
+    )
+    repo.recent_durations.return_value = (
+        LearningUpdate(
+            uuid4(),
+            None,
+            DESIGN,
+            "Design",
+            NOW - timedelta(days=1),
+            120,
+            120,
+            1.44,
+            1.352,
+        ),
+        LearningUpdate(
+            uuid4(),
+            "Banner",
+            DESIGN,
+            "Design",
+            NOW - timedelta(days=2),
+            60,
+            120,
+            1.3,
+            1.44,
+        ),
+    )
+    body = client.get(
+        URL, params={"domain_id": str(DESIGN), "days": 30}, headers=auth()
+    ).json()
+    updates = body["recent_duration_examples"]
+    assert [r["current_k"] for r in updates] == [1.352, 1.44]
+    assert updates[0]["task_title"] is None
+    assert [r["scheduling_impact"] for r in updates] == [
+        {
+            "estimate_minutes": 60,
+            "previous_work_minutes": before,
+            "current_work_minutes": after,
+            "applies_to_schedule": applies,
+        }
+        for before, after in [(87, 82), (78, 87)]
+    ]
+    assert repo.recent_durations.await_args.args == (
+        USER_ID,
+        datetime.fromisoformat(body["since"]),
+        NOW,
+        DESIGN,
+    )
+
+
+def test_history_never_combines_work_types(client, repo):
+    assert client.get(URL, headers=auth()).json()["recent_duration_examples"] == []
+    repo.recent_durations.assert_not_awaited()

@@ -1,6 +1,6 @@
 """Find independent moves. Each old slot remains reserved until the user applies it."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -42,11 +42,25 @@ class ReviewItem:
 
 
 @dataclass(frozen=True)
+class PlacementEvidence:
+    """Calendar facts at selection time, before reserving this proposal."""
+
+    search_after: datetime
+    buffer_minutes: int
+    longest_short_gap: TimeRange | None
+    selected_gap: TimeRange | None
+    # Only expose the two effective scores that actually changed placement.
+    original_score: int | None = None
+    selected_score: int | None = None
+
+
+@dataclass(frozen=True)
 class SuggestedMove:
     item: ReviewItem
     proposed: TimeRange | None  # no fit: leave it where it is
     # Show the counterfactual only when user feedback actually changed the time.
     without_feedback: TimeRange | None = None
+    evidence: PlacementEvidence | None = None
 
 
 @dataclass(frozen=True)
@@ -100,15 +114,26 @@ def place_changes(
         earliest = max(
             rules.now, item.current.end, absence.end if absence else rules.now
         )
+        short = selected = None
         for gap in gaps:
             if gap.start < earliest:
                 continue
+            until = min(gap.end, item.deadline) if item.deadline else gap.end
+            if gap.start >= until:
+                break  # sorted gaps, all remaining starts are past the deadline
+            available = TimeRange(gap.start.astimezone(zone), until.astimezone(zone))
             end = gap.start + length
-            if end <= gap.end and (item.deadline is None or end <= item.deadline):
+            if end <= until:
+                selected = available
                 proposed = TimeRange(gap.start.astimezone(zone), end.astimezone(zone))
                 gaps = take_range(gaps, proposed, cal.hours, rules.round_minutes)
                 break
-        result.append(SuggestedMove(item, proposed))
+            if short is None or until - gap.start > short.end - short.start:
+                short = available
+        evidence = PlacementEvidence(
+            earliest.astimezone(zone), cal.hours.buffer_minutes, short, selected
+        )
+        result.append(SuggestedMove(item, proposed, evidence=evidence))
     scores = period_scores(feedback)
     if not scores:
         return tuple(result)
@@ -120,6 +145,7 @@ def place_changes(
         if base is None:
             continue
         best = base
+        best_gap = None
         score = scores.get(period_for_hour(base.start.hour), 0)
         for gap in gaps:
             start = gap.start.astimezone(zone)
@@ -144,7 +170,24 @@ def place_changes(
                 candidate_score = scores.get(period_for_hour(candidate.hour), 0)
                 if candidate_score > score:
                     best, score = TimeRange(candidate, end), candidate_score
+                    until = (
+                        min(gap.end, change.item.deadline)
+                        if change.item.deadline
+                        else gap.end
+                    )
+                    best_gap = TimeRange(start, until.astimezone(zone))
         if best != base:
-            result[i] = SuggestedMove(change.item, best, without_feedback=base)
+            assert change.evidence is not None
+            result[i] = SuggestedMove(
+                change.item,
+                best,
+                without_feedback=base,
+                evidence=replace(
+                    change.evidence,
+                    selected_gap=best_gap,
+                    original_score=scores.get(period_for_hour(base.start.hour), 0),
+                    selected_score=score,
+                ),
+            )
             gaps = take_range(gaps, best, cal.hours, rules.round_minutes)
     return tuple(result)

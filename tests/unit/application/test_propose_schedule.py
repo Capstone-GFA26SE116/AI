@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -506,3 +507,59 @@ def test_group_capacity_counts_scheduled_tasks_without_a_slot():
         task(minutes=45, status=TaskStatus.DONE),
     )
     assert personal_unscheduled_minutes(data, NOW, NOW + timedelta(days=7)) == 60
+
+
+@pytest.mark.parametrize("engine", ["fast", "hybrid"])
+def test_booking_project_from_import_through_handover(engine):
+    """Reproduce QA01 offline, with an extra handover depending on two branches."""
+    world = World()
+    planner = world.use_case
+    planner.clock = lambda: datetime(2026, 12, 29, 15, 30, tzinfo=SAIGON)
+    planner.window_days = 14
+    planner.engine = engine
+    planner.spread = True
+    planner.max_block_minutes = 180
+
+    def booking(name, minutes, day, steps=()):
+        return task(
+            name,
+            minutes,
+            deadline=datetime(2027, 1, day, 23, 59, tzinfo=SAIGON),
+            subtasks=tuple(
+                SubTaskToSchedule(uuid4(), t, m, i, True)
+                for i, (t, m) in enumerate(steps, 1)
+            ),
+        )
+
+    tasks = [
+        booking("Hiển thị lịch phòng", 60, 19),
+        booking("Chặn đặt trùng giờ", 90, 22),
+        booking("Đăng nhập", 180, 25, [("Giao diện", 60), ("Xác thực", 120)]),
+        booking("Phân quyền", 180, 25, [("Quy tắc", 60), ("Kiểm tra", 120)]),
+        booking("Lịch sử đặt phòng", 180, 25),
+        booking("Bàn giao", 30, 25),
+    ]
+    ids = [t.task_id for t in tasks]
+    graph = {
+        ids[1]: [ids[0]],
+        ids[3]: [ids[2]],
+        ids[4]: [ids[3]],
+        ids[5]: [ids[1], ids[4]],
+    }
+    world.repo.planning[USER] = planning(*tasks, k=Decimal("1.32"))
+    busy = datetime(2026, 12, 31, tzinfo=SAIGON).date()
+    result = asyncio.run(
+        planner.execute(
+            USER, ids, Language.EN, dependencies=graph, unavailable_days=[busy]
+        )
+    )
+    slots = result.slots
+    assert result.is_feasible and {s.task_id for s in slots} == set(ids)
+    assert all(s.start.date() != busy and s.start.weekday() < 5 for s in slots)
+    assert all(b.start >= a.end + timedelta(minutes=10) for a, b in pairwise(slots))
+    assert slots[-1].task_id == ids[-1]
+    assert sum(s.proposed_minutes for s in slots if s.task_id == ids[1]) == 119
+    for child, parents in graph.items():
+        assert min(s.start for s in slots if s.task_id == child) >= max(
+            s.end for s in slots if s.task_id in parents
+        )

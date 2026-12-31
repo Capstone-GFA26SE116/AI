@@ -18,7 +18,7 @@ from tests.unit.application.test_project_discuss_writer import answer, fill
 
 
 def test_the_chat_uses_the_companion_prompt():
-    assert DISCUSS_PROMPT_VERSION == "project_discuss_v4"
+    assert DISCUSS_PROMPT_VERSION == "project_discuss_v5"
     assert "Compare against existing_tasks" in fill()
     assert "the user must approve them" in fill()
 

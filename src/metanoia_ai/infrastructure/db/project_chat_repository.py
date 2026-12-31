@@ -35,6 +35,7 @@ from metanoia_ai.application.ports.project_chat_repository import (
     ProjectDocument,
     RevisionTask,
     SavedProjectDraft,
+    SavedTaskInfo,
 )
 from metanoia_ai.domain.project_breakdown import (
     DomainNumbers,
@@ -215,7 +216,7 @@ ACTIVE_DOMAINS = text("""
 """)
 
 GET_K_BIASES = text("""
-    SELECT "DomainId", "KBias" FROM "UserDomainProfile" WHERE "UserId" = :user_id
+    SELECT "DomainId", "KBias", "SampleCount" FROM "UserDomainProfile" WHERE "UserId" = :user_id
 """)
 
 REVISION_TASKS = text("""
@@ -242,7 +243,7 @@ MILESTONE_TITLES = text("""
 """)
 
 TASK_TITLES = text("""
-    SELECT t."Title"
+    SELECT t."Title", t."Deadline", t."EstimatedMinutes", t."Status"
     FROM "Task" t
     JOIN "Project" p ON p."Id" = t."ProjectId"
     WHERE t."ProjectId" = :project_id AND p."UserId" = :user_id
@@ -250,7 +251,7 @@ TASK_TITLES = text("""
 """)
 
 LIST_MILESTONES = text("""
-    SELECT m."Id", m."Name"
+    SELECT m."Id", m."Name", m."DueDate"
     FROM "Milestone" m
     JOIN "Project" p ON p."Id" = m."ProjectId"
     WHERE m."ProjectId" = :project_id AND p."UserId" = :user_id
@@ -361,6 +362,11 @@ def draft_to_json(saved: SavedProjectDraft) -> str:
                     "domain": d.domain,
                     "estimated_minutes": d.estimated_minutes,
                     "adjusted_minutes": d.adjusted_minutes,
+                    **(
+                        {"factor": str(d.factor), "sample_count": d.sample_count}
+                        if d.factor is not None
+                        else {}
+                    ),
                 }
                 for d in numbers.by_domain
             ],
@@ -465,7 +471,13 @@ def draft_from_json(raw: str) -> SavedProjectDraft:
         numbers=ProjectNumbers(
             by_domain=tuple(
                 DomainNumbers(
-                    d["domain"], d["estimated_minutes"], d["adjusted_minutes"]
+                    d["domain"],
+                    d["estimated_minutes"],
+                    d["adjusted_minutes"],
+                    factor=Decimal(d["factor"])
+                    if d.get("factor") is not None
+                    else None,
+                    sample_count=d.get("sample_count"),
                 )
                 for d in numbers["by_domain"]
             ),
@@ -735,17 +747,22 @@ class SqlProjectChatRepository:
         rows = await self.session.execute(ACTIVE_DOMAINS)
         return {row.Id: row.Name for row in rows}
 
-    async def get_k_biases(self, user_id: UUID) -> dict[UUID, Decimal]:
+    async def get_k_profiles(self, user_id: UUID) -> dict[UUID, tuple[Decimal, int]]:
         rows = await self.session.execute(GET_K_BIASES, {"user_id": user_id})
-        return {row.DomainId: row.KBias for row in rows}
+        return {row.DomainId: (row.KBias, row.SampleCount) for row in rows}
 
     async def existing_work(self, user_id: UUID, project_id: UUID) -> ExistingWork:
         params = {"project_id": project_id, "user_id": user_id}
         milestones = await self.session.execute(MILESTONE_TITLES, params)
         tasks = await self.session.execute(TASK_TITLES, params)
+        details = tuple(
+            SavedTaskInfo(row.Title, row.Deadline, row.EstimatedMinutes, row.Status)
+            for row in tasks
+        )
         return ExistingWork(
             milestone_titles=tuple(milestones.scalars()),
-            task_titles=tuple(tasks.scalars()),
+            task_titles=tuple(task.title for task in details),
+            task_details=details,
         )
 
     async def list_milestones(
@@ -753,7 +770,7 @@ class SqlProjectChatRepository:
     ) -> list[ExistingMilestone]:
         params = {"project_id": project_id, "user_id": user_id}
         rows = (await self.session.execute(LIST_MILESTONES, params)).all()
-        return [ExistingMilestone(row.Id, row.Name) for row in rows]
+        return [ExistingMilestone(row.Id, row.Name, row.DueDate) for row in rows]
 
     async def next_milestone_order(self, user_id: UUID, project_id: UUID) -> int:
         params = {"project_id": project_id, "user_id": user_id}

@@ -189,8 +189,20 @@ def test_draft_turn_matches_the_plan_shape(client, world):
     assert draft["reminders"] == ["Họp chốt giao diện"]
     assert draft["numbers"] == {
         "by_domain": [
-            {"domain": "Design", "estimated_minutes": 240, "adjusted_minutes": 312},
-            {"domain": "Coding", "estimated_minutes": 300, "adjusted_minutes": 450},
+            {
+                "domain": "Design",
+                "estimated_minutes": 240,
+                "adjusted_minutes": 312,
+                "factor": "1.3",
+                "sample_count": 0,
+            },
+            {
+                "domain": "Coding",
+                "estimated_minutes": 300,
+                "adjusted_minutes": 450,
+                "factor": "1.5",
+                "sample_count": 4,
+            },
         ],
         "total_estimated_minutes": 540,
         "total_adjusted_minutes": 762,

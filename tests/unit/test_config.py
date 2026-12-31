@@ -160,7 +160,7 @@ def test_defaults(env):
     assert settings.kbias_alpha == 0.2
     assert settings.kbias_initial == 1.3
     assert settings.kbias_outlier_ratio == 5.0
-    assert settings.schedule_window_days == 7
+    assert settings.schedule_window_days == 14
     assert settings.schedule_min_chunk_minutes == 30
     assert settings.schedule_round_minutes == 5
     assert settings.schedule_top_productive_hours == 3

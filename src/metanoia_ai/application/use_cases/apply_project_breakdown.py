@@ -43,6 +43,7 @@ from metanoia_ai.domain.project_breakdown import (
     split_duplicates,
     task_deadline,
 )
+from metanoia_ai.domain.task_breakdown import BadDraftError
 
 
 class DomainInactiveError(Exception):
@@ -142,15 +143,25 @@ class ApplyProjectBreakdown:
             order = await self.repo.next_milestone_order(user_id, project.project_id)
             # FR-08b-9: a draft milestone named like an existing one adds its tasks
             # there instead of making a second milestone with the same name.
-            existing = {
-                same_title_key(m.title): m.milestone_id
-                for m in await self.repo.list_milestones(user_id, project.project_id)
-            }
+            rows = await self.repo.list_milestones(user_id, project.project_id)
+            existing = {same_title_key(m.title): m.milestone_id for m in rows}
+            limits = {m.milestone_id: m.due_date for m in rows}
             created: list[AppliedMilestone] = []
             for milestone in draft.milestones:
                 assert milestone.deadline is not None  # set by resolve_deadlines
                 milestone_id = existing.get(same_title_key(milestone.title))
                 reused = milestone_id is not None
+                limit = limits.get(milestone_id) if milestone_id else None
+                due = min(
+                    d
+                    for d in (limit, project.deadline, milestone.deadline)
+                    if d is not None
+                )
+                if due < today:
+                    raise BadDraftError(
+                        "Update the expired milestone or project deadline first."
+                    )
+                milestone = replace(milestone, deadline=due)
                 if milestone_id is None:
                     milestone_id = await self.repo.add_milestone(
                         user_id,
@@ -158,6 +169,7 @@ class ApplyProjectBreakdown:
                         NewMilestone(milestone.title, milestone.deadline, order),
                     )
                     existing[same_title_key(milestone.title)] = milestone_id
+                    limits[milestone_id] = due
                     order += 1
                 tasks: list[AppliedTask] = []
                 for task in milestone.tasks:

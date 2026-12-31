@@ -256,6 +256,7 @@ def get_propose_schedule(
         clock=lambda: datetime.now(UTC),
         breaks=settings.lunch_breaks(),
         spread=settings.schedule_spread,
+        engine=settings.schedule_engine,
         max_block_minutes=settings.schedule_max_block_minutes,
         work_profile=SqlWorkProfileRepository(session),
         productive_learning_plans=settings.productive_learning_plans,

@@ -63,7 +63,10 @@ GET_USER = text("""
 # Flexible tasks that are not finished. The use case decides which to schedule.
 GET_TASKS = text(
     """
-    SELECT t."Id", t."Title", t."DomainId", t."Status", t."Deadline",
+    SELECT t."Id", t."Title", t."DomainId", t."Status",
+           LEAST(t."Deadline",
+              ((LEAST(m."DueDate",p."Deadline") + TIME '23:59') AT TIME ZONE owner_user."TimeZone")
+           ) AS "Deadline",
            t."EstimatedMinutes", t."ProjectId",
            EXISTS (
                SELECT 1 FROM "ScheduleSlot" s
@@ -74,6 +77,8 @@ GET_TASKS = text(
            ) AS "HasApprovedSlot"
     FROM "Task" t
     JOIN "Project" p ON p."Id" = t."ProjectId"
+    LEFT JOIN "Milestone" m ON m."Id" = t."MilestoneId" AND m."ProjectId" = p."Id"
+    JOIN "User" owner_user ON owner_user."Id" = p."UserId"
     WHERE p."UserId" = :user_id
       AND t."TaskType" = 'Flexible'
       AND t."Status" NOT IN ('Done', 'Skipped')

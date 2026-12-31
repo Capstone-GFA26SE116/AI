@@ -48,7 +48,8 @@ class Settings(BaseSettings):
     assignee_reason_count: int = Field(default=3, ge=0, le=10)
 
     # Schedule proposal (FR-10).
-    schedule_window_days: int = Field(default=7, gt=0)
+    schedule_engine: Literal["classic", "fast", "hybrid"] = "fast"
+    schedule_window_days: int = Field(default=14, gt=0)
     schedule_min_chunk_minutes: int = Field(default=30, gt=0)
     schedule_round_minutes: int = Field(default=5, gt=0, le=60)
     schedule_top_productive_hours: int = Field(default=3, gt=0, le=24)

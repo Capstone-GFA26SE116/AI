@@ -502,6 +502,9 @@ class DomainNumbers:
     domain: str
     estimated_minutes: int  # sum of the AI's minutes
     adjusted_minutes: int  # ceil(sum × the user's K for this domain)
+    # Snapshot at draft creation. Older drafts have no profile evidence.
+    factor: Decimal | None = None
+    sample_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -554,6 +557,7 @@ def project_numbers(
     daily_work_hours: float,
     language: Language = Language.VI,
     *,
+    sample_counts: Mapping[UUID, int] | None = None,
     available_minutes: int | None = None,
 ) -> ProjectNumbers:
     """Totals per domain × that domain's K (initial K when not learned yet).
@@ -574,6 +578,12 @@ def project_numbers(
             names[domain_id],
             minutes,
             scaled_minutes(minutes, k_by_domain.get(domain_id, initial_k)),
+            factor=k_by_domain.get(domain_id, initial_k)
+            if sample_counts is not None
+            else None,
+            sample_count=sample_counts.get(domain_id, 0)
+            if sample_counts is not None
+            else None,
         )
         for domain_id, minutes in estimated.items()
     )

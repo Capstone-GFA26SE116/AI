@@ -188,6 +188,8 @@ class DomainNumbersResponse(BaseModel):
     domain: str
     estimated_minutes: int
     adjusted_minutes: int
+    factor: str | None = None
+    sample_count: int | None = None
 
 
 class NumbersResponse(BaseModel):
@@ -334,6 +336,8 @@ def to_draft(message: ProjectChatMessage) -> ProjectDraftResponse | None:
                     domain=d.domain,
                     estimated_minutes=d.estimated_minutes,
                     adjusted_minutes=d.adjusted_minutes,
+                    factor=format(d.factor, "f") if d.factor is not None else None,
+                    sample_count=d.sample_count,
                 )
                 for d in numbers.by_domain
             ],

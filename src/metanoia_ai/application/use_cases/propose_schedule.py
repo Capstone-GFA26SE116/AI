@@ -11,11 +11,13 @@
    charge 1 call (only if the LLM worked), one AIUsageLog row per LLM call.
 """
 
+import asyncio
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -75,6 +77,7 @@ from metanoia_ai.domain.schedule_duration import (
     remaining_estimate,
     sessions_of,
 )
+from metanoia_ai.domain.schedule_search import search, validate_graph
 from metanoia_ai.domain.schedule_text import (
     SlotFacts,
     earlier_blocked_by,
@@ -166,11 +169,13 @@ class ProposeSchedule:
         clock: Callable[[], datetime],
         breaks: Sequence[DailyBreak] = (),
         spread: bool = False,
+        engine: str = "classic",
         max_block_minutes: int | None = None,
         work_profile: WorkProfileRepository | None = None,
         productive_learning_plans: Collection[str] = (),
         min_focus_session_minutes: int = 0,
     ) -> None:
+        self.engine = engine
         self.repo = schedule_repo
         self.quota = quota_repo
         self.reason_writer = reason_writer
@@ -194,6 +199,7 @@ class ProposeSchedule:
         language: Language,
         *,
         preserve_order: bool = False,
+        dependencies: Mapping[UUID, Sequence[UUID]] | None = None,
         unavailable_days: Sequence[date] = (),
         availability_note: str | None = None,
     ) -> ProposalResult:
@@ -219,6 +225,13 @@ class ProposeSchedule:
             )
         excluded_days = tuple(sorted(excluded))
         units, infos, timers = self._units(data, task_ids, subscription, now)
+        if dependencies is not None:
+            try:
+                validate_graph(
+                    dependencies, set(task_ids or ()), {u.task_id for u in units}
+                )
+            except ValueError as exc:
+                raise InvalidAvailabilityError(str(exc)) from exc
         if not units:
             return ProposalResult(
                 proposal_id=None,
@@ -239,18 +252,41 @@ class ProposeSchedule:
             blocks.append(BusyBlock(TimeRange(start, end), BusyKind.UNAVAILABLE_DAY))
         requested_order = tuple(dict.fromkeys(task_ids or ()))
         use_draft_order = preserve_order or (
-            len(requested_order) > 1
+            dependencies is None
+            and len(requested_order) > 1
             and await self.repo.matches_applied_draft(user_id, requested_order)
         )
         task_order = requested_order if use_draft_order else ()
         preferred = (
             {}
-            if task_order
+            if task_order and self.engine == "classic"
             else await self._preferred_hours(
                 user_id, subscription, data.hours.time_zone, now, units
             )
         )
-        plan = self._plan(data, units, blocks, now, window_end, task_order, preferred)
+        if self.engine == "classic" and dependencies is None:
+            plan = self._plan(
+                data, units, blocks, now, window_end, task_order, preferred
+            )
+        else:
+            graph = dict(dependencies or {})
+            for parent, child in pairwise(task_order):
+                graph[child] = (*graph.get(child, ()), parent)
+            try:
+                validate_graph(graph, set(requested_order), {u.task_id for u in units})
+            except ValueError as exc:
+                raise InvalidAvailabilityError(str(exc)) from exc
+            plan = await asyncio.to_thread(
+                self._plan,
+                data,
+                units,
+                blocks,
+                now,
+                window_end,
+                task_order,
+                preferred,
+                graph,
+            )
         warnings = list(plan.warnings)
         warnings += self._heavy_days(plan, data, now)  # FR-10d
         if not data.calendar_synced:
@@ -447,12 +483,36 @@ class ProposeSchedule:
         window_end: datetime,
         task_order: Sequence[UUID] = (),
         preferred: Mapping[UUID, frozenset[int]] | None = None,
+        graph: Mapping[UUID, Sequence[UUID]] | None = None,
     ) -> PlanResult:
         busy = [b.time for b in blocks]
         busy += break_ranges(data.hours, now, self.window_days, self.breaks)
         free = free_ranges(data.hours, now, self.window_days, busy, self.round_minutes)
         productive = top_productive_hours(data.productive_scores, self.top_hours)
         existing_load = work_by_day(data.approved_slots, data.hours.time_zone)
+
+        if graph is not None:
+            zone = data.hours.time_zone
+            worked = minutes_by_day(
+                data.recent_sessions, now.astimezone(zone).date(), zone
+            )
+            return search(
+                units,
+                free,
+                data.hours,
+                productive,
+                now,
+                window_end,
+                self.round_minutes,
+                self.min_chunk_minutes,
+                self.max_block_minutes,
+                existing_load,
+                preferred or {},
+                daily_capacity(list(worked.values()), MIN_DAYS),
+                graph,
+                self.spread,
+                self.engine == "hybrid",
+            )
 
         def propose(preferences: Mapping[UUID, frozenset[int]]) -> PlanResult:
             return plan_schedule(

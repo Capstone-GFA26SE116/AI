@@ -213,8 +213,8 @@ def test_t11_draft_is_saved_with_keys_deadlines_and_numbers():
     assert saved.draft.reminders == ("Họp chốt giao diện",)
     # Design: no K yet → 1.3: 240 → 312. Coding K 1.5: 300 → 450.
     assert saved.numbers.by_domain == (
-        DomainNumbers("Design", 240, 312),
-        DomainNumbers("Coding", 300, 450),
+        DomainNumbers("Design", 240, 312, Decimal("1.3"), 0),
+        DomainNumbers("Coding", 300, 450, Decimal("1.5"), 4),
     )
     assert saved.numbers.days_left == 14
     assert saved.numbers.adjusted_is_hint is False
@@ -547,3 +547,69 @@ def test_reminders_show_the_client_name():
     world = World()
     turn = world.send(FakeLLMClient(draft_answer(reminders=["Họp chốt với [client]"])))
     assert turn.ai_message.draft.draft.reminders == ("Họp chốt với ACME",)
+
+
+def test_saved_work_discussion_has_local_dates_and_original_minutes():
+    from metanoia_ai.application.ports.project_chat_repository import (
+        ExistingWork,
+        SavedTaskInfo,
+    )
+    from metanoia_ai.application.project_chat_writer import project_to_json
+    from metanoia_ai.domain.models import Language
+
+    world = World(deadline=date(2027, 1, 31))
+    uc = world.use_case(FakeLLMClient())
+    tasks = (
+        SavedTaskInfo(
+            "Hiển thị lịch phòng", datetime(2027, 1, 18, 17, tzinfo=UTC), 60, "ToDo"
+        ),
+        SavedTaskInfo(
+            "Chặn đặt trùng giờ", datetime(2027, 1, 22, 16, 59, tzinfo=UTC), 90, "ToDo"
+        ),
+        SavedTaskInfo("ACME", None, None, "Done"),
+    )
+    work = ExistingWork((), tuple(t.title for t in tasks), tasks)
+    for limit in (3, 2):
+        uc.existing_titles_limit = limit
+        project = uc._prompt_project(world.project, work)
+        prompt = uc.writer.render_discuss(
+            project,
+            [],
+            "Liệt kê công việc đã lưu, deadline và thời lượng ban đầu",
+            TODAY,
+            Language.VI,
+        )
+        assert "ACME" not in prompt
+        data, _ = json.JSONDecoder().raw_decode(
+            prompt.split("DATA - the project (deadline is a local date or null):")[
+                1
+            ].strip()
+        )
+        assert data["deadline"] == "2027-01-31"
+        assert data["saved_task_count"] == 3
+        assert (
+            data["existing_tasks"]
+            == [
+                {
+                    "title": "Hiển thị lịch phòng",
+                    "deadline": "2027-01-19",
+                    "estimated_minutes": 60,
+                    "status": "ToDo",
+                },
+                {
+                    "title": "Chặn đặt trùng giờ",
+                    "deadline": "2027-01-22",
+                    "estimated_minutes": 90,
+                    "status": "ToDo",
+                },
+                {
+                    "title": "[client]",
+                    "deadline": None,
+                    "estimated_minutes": None,
+                    "status": "Done",
+                },
+            ][:limit]
+        )
+        assert project_to_json(project)["existing_tasks"] == list(
+            project.existing_tasks
+        )

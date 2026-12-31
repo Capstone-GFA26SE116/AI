@@ -90,6 +90,7 @@ from metanoia_ai.domain.project_breakdown import (
     project_numbers,
     reply_language,
     restore_client_in_notes,
+    same_title_key,
 )
 from metanoia_ai.domain.project_chat_context import (
     MAX_DECISION_CHARS,
@@ -217,6 +218,7 @@ class _Prepared:
     history: list[ProjectChatMessage]
     domains: dict[UUID, str]
     k_bias: dict[UUID, Decimal]
+    sample_counts: dict[UUID, int]
     work: ExistingWork
     library: list[ProjectDocument] = field(default_factory=list)  # asked for, checked
     agreed: DiscussionNotes | None = None  # FR-08b-6: newest checklist of the chat
@@ -666,12 +668,14 @@ class SendProjectChatMessage:
             for m in messages
             if m.context_entry is None and m.message_id not in command_ids
         ]
+        profiles = await self.repo.get_k_profiles(user_id)
         return _Prepared(
             project=project,
             subscription=subscription,
             history=pick_history(messages, self.history_limit),
             domains=await self.repo.active_domains(),
-            k_bias=await self.repo.get_k_biases(user_id),
+            k_bias={d: k for d, (k, _) in profiles.items()},
+            sample_counts={d: n for d, (_, n) in profiles.items()},
             work=await self.repo.existing_work(user_id, project.project_id),
             library=library,
             earlier=await self.repo.list_attachments(user_id, conversation_id),
@@ -830,6 +834,20 @@ class SendProjectChatMessage:
             if project.description
             else None,
             deadline=project.deadline,
+            saved_tasks=tuple(
+                {
+                    "title": mask_contact(task.title, client),
+                    "deadline": task.deadline.astimezone(project.time_zone)
+                    .date()
+                    .isoformat()
+                    if task.deadline is not None
+                    else None,
+                    "estimated_minutes": task.estimated_minutes,
+                    "status": task.status,
+                }
+                for task in work.task_details[:limit]
+            ),
+            saved_task_count=len(work.task_details) if work.task_details else None,
             existing_milestones=tuple(
                 mask_contact(t, client) for t in work.milestone_titles[:limit]
             ),
@@ -925,16 +943,27 @@ class SendProjectChatMessage:
 
             saved_draft = None
             if reply.draft is not None:
+                rows = await self.repo.list_milestones(user_id, project.project_id)
+                limits = {same_title_key(row.title): row.due_date for row in rows}
+                milestones = []
+                for milestone in reply.draft.milestones:
+                    limit = limits.get(same_title_key(milestone.title))
+                    due = min(
+                        (
+                            d
+                            for d in (limit, project.deadline, milestone.deadline)
+                            if d is not None
+                        ),
+                        default=None,
+                    )
+                    milestones.append(replace(milestone, deadline=due))
+                draft = replace(reply.draft, milestones=tuple(milestones))
                 deadline = project.deadline or max(
-                    (
-                        m.deadline
-                        for m in reply.draft.milestones
-                        if m.deadline is not None
-                    ),
+                    (m.deadline for m in draft.milestones if m.deadline is not None),
                     default=None,
                 )
                 numbers = project_numbers(
-                    reply.draft,
+                    draft,
                     prepared.k_bias,
                     self.initial_k,
                     project.deadline,
@@ -942,11 +971,11 @@ class SendProjectChatMessage:
                     prepared.subscription.is_free,
                     self.daily_work_hours,
                     reply.language,
+                    sample_counts=prepared.sample_counts,
                     available_minutes=prepared.planning.minutes_through(deadline)
                     if prepared.planning is not None and deadline is not None
                     else None,
                 )
-                draft = reply.draft
                 if numbers.warning:
                     draft = replace(draft, warnings=(*draft.warnings, numbers.warning))
                 draft = restore_client_in_notes(draft, project.client_name)  # #36

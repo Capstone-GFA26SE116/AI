@@ -53,7 +53,7 @@ def test_each_reason_gets_its_own_line_in_english():
 
 
 def test_prompt_asks_updates_for_new_work_only():
-    assert PROMPT_VERSION == "project_breakdown_v6"
+    assert PROMPT_VERSION == "project_breakdown_v7"
     text = fill()
     assert "ONLY the new work" in text
     assert "EXACTLY that" in text
@@ -72,7 +72,11 @@ def test_update_adds_tasks_to_the_existing_milestone():
         {"title": " thiết  kế ", "deadline": None, "tasks": [task("Trang blog")]},
         {"title": "Kiểm thử", "deadline": None, "tasks": [task("Test", CODING)]},
     ]
-    press_plan(world, draft_answer(update))
+    preview = press_plan(world, draft_answer(update))
+    assert (
+        preview.ai_message.draft.draft.milestones[0].deadline.isoformat()
+        == "2026-10-22"
+    )
     second = apply(world)
 
     reused, new = second.milestones
@@ -82,5 +86,7 @@ def test_update_adds_tasks_to_the_existing_milestone():
     assert titles == ["Thiết kế", "Lập trình", "Kiểm thử"]  # no second "Thiết kế"
     blog = next(r for r in world.repo.new_tasks if r.task.title == "Trang blog")
     assert blog.task.milestone_id == design_id
+    assert reused.deadline.isoformat() == "2026-10-22"
+    assert blog.task.deadline.date() == reused.deadline
     orders = [r.milestone.order_index for r in world.repo.new_milestones]
     assert orders == [1, 2, 3]

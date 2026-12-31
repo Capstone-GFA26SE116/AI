@@ -52,11 +52,11 @@ from metanoia_ai.domain.project_discussion import (
 from metanoia_ai.domain.task_breakdown import BadDraftError, ReplyKind
 from metanoia_ai.prompts import load_prompt
 
-PROMPT_VERSION = "project_breakdown_v6"  # Adds project-level user confirmations.
+PROMPT_VERSION = "project_breakdown_v7"  # Summarize the proposed changes.
 # Added after the main prompt only when the message has documents (FR-08b-2 #15),
 # so a chat without documents sends exactly the v2 prompt (AC8).
 DOCUMENTS_PROMPT_VERSION = "project_documents_v2"  # v2: spreadsheets (FR-08b-10)
-DISCUSS_PROMPT_VERSION = "project_discuss_v4"
+DISCUSS_PROMPT_VERSION = "project_discuss_v5"
 LANGUAGE_NAMES = {Language.VI: "Vietnamese", Language.EN: "English"}
 # FR-08b-3: the button that turns the discussion into a plan (named in the prompt).
 PLAN_BUTTON = {Language.VI: "Lên kế hoạch", Language.EN: "Plan"}
@@ -159,6 +159,8 @@ class PromptProject:
     planning_context: dict[str, object] | None = None
     preliminary: bool = False
     confirmed: tuple[ConfirmedFact, ...] = ()
+    saved_tasks: tuple[dict[str, object], ...] = ()
+    saved_task_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -299,12 +301,16 @@ def build_discuss_prompt(
     language: Language,
 ) -> str:
     """FR-08b-3: fill the discussion prompt. User texts go in as JSON strings."""
+    data = project_to_json(project)
+    if project.saved_task_count is not None:
+        data["existing_tasks"] = list(project.saved_tasks)
+        data["saved_task_count"] = project.saved_task_count
     return template.substitute(
         language_name=LANGUAGE_NAMES[language],
         address_rule=ADDRESS_RULES[language],
         plan_button=PLAN_BUTTON[language],
         today=today.isoformat(),
-        project=dumps(project_to_json(project)),
+        project=dumps(data),
         history=dumps([line_to_json(line) for line in history]),
         message=json.dumps(message, ensure_ascii=False),
     )

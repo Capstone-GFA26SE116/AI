@@ -173,6 +173,8 @@ def _deadline(facts: SlotFacts, lang: int) -> str | None:
 
 
 def _why(facts: SlotFacts, lang: int, turn: int, title: str) -> str:
+    if facts.placement is Placement.OPTIMIZED:
+        return (f"Khung giờ này đủ cho {title} và nằm trong hạn.", f"This time fits {title} before its deadline.")[lang]
     if facts.part_index > 1:
         options = NEXT_PART
     elif facts.earlier_blocked_by in WHY_BLOCKED:

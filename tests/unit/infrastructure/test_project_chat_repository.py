@@ -444,3 +444,41 @@ def test_explicit_chat_memory_uses_a_separate_version_from_confirmed_context():
             user_id, project_id
         )
     ) == [entry]
+
+
+def test_existing_work_reads_saved_deadlines_and_estimates():
+    user, project = uuid4(), uuid4()
+
+    class Session:
+        async def execute(self, query, params):
+            assert params == {"user_id": user, "project_id": project}
+            if query is sql.MILESTONE_TITLES:
+                return SimpleNamespace(scalars=lambda: ["Bản thử nghiệm"])
+            assert query is sql.TASK_TITLES
+            assert 't."EstimatedMinutes"' in query.text and 't."Deadline"' in query.text
+            return [
+                SimpleNamespace(
+                    Title="Chặn đặt trùng giờ",
+                    Deadline=NOW,
+                    EstimatedMinutes=90,
+                    Status="ToDo",
+                )
+            ]
+
+    work = asyncio.run(SqlProjectChatRepository(Session()).existing_work(user, project))
+    assert work.task_titles == ("Chặn đặt trùng giờ",)
+    assert work.task_details[0].deadline == NOW
+    assert work.task_details[0].estimated_minutes == 90
+    assert work.task_details[0].status == "ToDo"
+
+
+def test_profile_snapshot_survives_reopening_without_recalculating():
+    from decimal import Decimal
+
+    data = json.loads(draft_to_json(SAVED))
+    domain = data["numbers"]["by_domain"][0]
+    assert "factor" not in domain
+    domain.update(factor="1.300", sample_count=7)
+    reopened = draft_from_json(draft_to_json(draft_from_json(json.dumps(data))))
+    assert reopened.numbers.by_domain[0].factor == Decimal("1.300")
+    assert reopened.numbers.by_domain[0].sample_count == 7

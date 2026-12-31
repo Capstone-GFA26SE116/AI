@@ -104,6 +104,7 @@ class WarningType(StrEnum):
 class Placement(StrEnum):
     """How the planner chose a slot's start. Values are sent to the LLM."""
 
+    OPTIMIZED = "optimized"
     EARLIEST_FREE = "earliest_free"
     WAITED_FOR_FOCUS_HOUR = "waited_for_focus_hour"  # earlier free time that day
     WORK_PROFILE_PERIOD = "work_profile_period"

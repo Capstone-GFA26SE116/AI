@@ -77,11 +77,20 @@ class ProjectChatMessage:
 
 
 @dataclass(frozen=True)
+class SavedTaskInfo:
+    title: str
+    deadline: datetime | None
+    estimated_minutes: int | None
+    status: str
+
+
+@dataclass(frozen=True)
 class ExistingWork:
     """Titles already in the project, newest first (#3, #9)."""
 
     milestone_titles: tuple[str, ...]
     task_titles: tuple[str, ...]
+    task_details: tuple[SavedTaskInfo, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -100,6 +109,7 @@ class ExistingMilestone:
 
     milestone_id: UUID
     title: str
+    due_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -270,8 +280,8 @@ class ProjectChatRepository(Protocol):
         """Domains with IsActive, id → name. Domain is shared by every user."""
         ...
 
-    async def get_k_biases(self, user_id: UUID) -> dict[UUID, Decimal]:
-        """The user's learned K per domain (domains not learned yet are missing)."""
+    async def get_k_profiles(self, user_id: UUID) -> dict[UUID, tuple[Decimal, int]]:
+        """K and sample count from the same profile row, indexed by domain."""
         ...
 
     async def existing_work(self, user_id: UUID, project_id: UUID) -> ExistingWork:

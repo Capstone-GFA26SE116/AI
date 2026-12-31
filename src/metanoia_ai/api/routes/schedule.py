@@ -57,6 +57,7 @@ router = APIRouter(prefix="/schedule", tags=["schedule"])
 
 
 class ProposeRequest(BaseModel):
+    dependencies: dict[UUID, list[UUID]] | None = None
     task_ids: list[UUID] | None = None  # None: every task that can be scheduled
     language: Language = Language.VI
     unavailable_days: list[date] = Field(default_factory=list, max_length=31)
@@ -84,6 +85,7 @@ class WarningResponse(BaseModel):
 
 
 class ProposalResponse(BaseModel):
+    dependencies_applied: bool = False
     proposal_id: UUID | None  # None: nothing to schedule, nothing saved
     is_feasible: bool
     missing_minutes: int | None
@@ -101,13 +103,22 @@ async def propose(
 ) -> ProposalResponse:
     """Propose slots for the user's Flexible tasks. Nothing reaches the calendar yet."""
     try:
-        if body.unavailable_days or body.availability_note:
+        if (
+            body.unavailable_days
+            or body.availability_note
+            or body.dependencies is not None
+        ):
             result = await use_case.execute(
                 user_id,
                 body.task_ids,
                 body.language,
                 unavailable_days=body.unavailable_days,
                 availability_note=body.availability_note,
+                **(
+                    {"dependencies": body.dependencies}
+                    if body.dependencies is not None
+                    else {}
+                ),
             )
         else:
             result = await use_case.execute(user_id, body.task_ids, body.language)
@@ -122,7 +133,9 @@ async def propose(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="No active subscription"
         ) from error
-    return to_response(result)
+    response = to_response(result)
+    response.dependencies_applied = body.dependencies is not None
+    return response
 
 
 def to_response(result: ProposalResult) -> ProposalResponse:

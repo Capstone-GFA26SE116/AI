@@ -970,8 +970,8 @@ class FakeProjectChatRepository:
     async def active_domains(self) -> dict[UUID, str]:
         return {d: name for d, (name, active) in self.domains.items() if active}
 
-    async def get_k_biases(self, user_id: UUID) -> dict[UUID, Decimal]:
-        return {d: k for (u, d), k in self.k_bias.items() if u == user_id}
+    async def get_k_profiles(self, user_id: UUID) -> dict[UUID, tuple[Decimal, int]]:
+        return {d: (k, 4) for (u, d), k in self.k_bias.items() if u == user_id}
 
     async def existing_work(self, user_id: UUID, project_id: UUID) -> ExistingWork:
         assert self._owns_project(user_id, project_id)
@@ -989,7 +989,10 @@ class FakeProjectChatRepository:
         assert self._owns_project(user_id, project_id)
         rows = [r for r in self.new_milestones if r.project_id == project_id]
         rows.sort(key=lambda r: r.milestone.order_index)
-        return [ExistingMilestone(r.milestone_id, r.milestone.title) for r in rows]
+        return [
+            ExistingMilestone(r.milestone_id, r.milestone.title, r.milestone.due_date)
+            for r in rows
+        ]
 
     async def next_milestone_order(self, user_id: UUID, project_id: UUID) -> int:
         assert self._owns_project(user_id, project_id)

@@ -7,6 +7,7 @@ from metanoia_ai.infrastructure.db.schedule_repository import (
     GET_GROUP_SLOT_TIMES,
     GET_SUBTASKS,
     GET_TASKS,
+    MATCH_APPLIED_DRAFT,
 )
 
 
@@ -96,3 +97,11 @@ def test_group_slot_times_read_only_group_slots() -> None:
     assert text.startswith("SELECT")
     assert 's."GroupTaskId" IS NOT NULL AND s."UserId" = :user_id' in text
     assert "UNION" not in text
+
+
+def test_task_deadline_joins_are_scoped_to_task_selection():
+    tasks = sql(GET_TASKS)
+    assert 'LEFT JOIN "Milestone" m ON m."Id" = t."MilestoneId"' in tasks
+    assert 'JOIN "User" owner_user ON owner_user."Id" = p."UserId"' in tasks
+    assert 'LEAST(m."DueDate",p."Deadline")' in tasks
+    assert 't."MilestoneId"' not in sql(MATCH_APPLIED_DRAFT)

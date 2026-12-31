@@ -89,6 +89,7 @@ def test_t30_normal_call(client, setup):
         "slots",
         "warnings",
         "unavailable_days",
+        "dependencies_applied",
     }
     assert body["is_feasible"] is True
     assert body["missing_minutes"] is None
@@ -216,6 +217,7 @@ def test_only_a_saved_draft_preserves_requested_order(client, setup, from_draft)
     )
 
     assert response.status_code == 200
+    assert response.json()["dependencies_applied"] is False
     first, second = response.json()["slots"]
     expected = (testing, handover) if from_draft else (handover, testing)
     assert [first["task_id"], second["task_id"]] == [
@@ -248,3 +250,44 @@ def test_draft_order_leaves_handover_unscheduled_if_testing_cannot_fit(client, s
         (str(testing.task_id), "not_enough_time"),
         (str(handover.task_id), "previous_task_unscheduled"),
     ]
+
+
+@pytest.mark.parametrize("engine", ["fast", "hybrid"])
+def test_explicit_prerequisites_survive_busy_day(client, setup, engine):
+    setup.use_case.engine = engine
+    other = task(title="Prerequisite", minutes=30)
+    setup.repo.planning[USER_ID] = planning(setup.task, other)
+    a, b = str(setup.task.task_id), str(other.task_id)
+    response = post(
+        client,
+        {
+            "task_ids": [a, b],
+            "dependencies": {a: [b]},
+            "unavailable_days": ["2026-10-19"],
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["dependencies_applied"] is True
+    first, second = response.json()["slots"]
+    assert [first["task_id"], second["task_id"]] == [b, a]
+    assert first["start"][:10] == "2026-10-20"
+    assert first["end"] <= second["start"]
+
+
+def test_invalid_dependencies_preserve_pending(client, setup):
+    original = post(client).json()["proposal_id"]
+    a = str(setup.task.task_id)
+    for graph in ({a: [a]}, {a: [str(uuid4())]}):
+        assert post(client, {"task_ids": [a], "dependencies": graph}).status_code == 422
+    assert str(setup.repo.pending(USER_ID)[0].proposal_id) == original
+
+
+def test_independent_task_survives_blocked_branch(client, setup):
+    a = task(minutes=600, deadline=at(19, 17))
+    b = task(title="Handover")
+    c = task(title="Independent")
+    setup.repo.planning[USER_ID] = planning(a, b, c)
+    ids = [str(t.task_id) for t in (a, b, c)]
+    body = post(client, {"task_ids": ids, "dependencies": {ids[1]: [ids[0]]}}).json()
+    assert [s["task_id"] for s in body["slots"]] == [ids[2]]
+    assert {w["task_id"] for w in body["warnings"]} == set(ids[:2])

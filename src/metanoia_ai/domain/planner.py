@@ -177,6 +177,8 @@ def plan_schedule(
     existing_load: Mapping[date, int] | None = None,
     preferred_hours_by_domain: Mapping[UUID, frozenset[int]] | None = None,
     task_order: Sequence[UUID] = (),
+    priority: Sequence[UUID] = (),
+    dependencies: Mapping[UUID, Sequence[UUID]] | None = None,
 ) -> PlanResult:
     """Place each task (all its units), in order, into the free time that is left.
 
@@ -202,14 +204,21 @@ def plan_schedule(
     if task_order:
         positions = {task_id: index for index, task_id in enumerate(task_order)}
         ordered.sort(key=lambda unit: positions.get(unit.task_id, len(positions)))
-    if spread:
+    if priority:
+        ranks = {key: i for i, key in enumerate(priority)}
+        ordered.sort(key=lambda unit: ranks[unit.task_id])
+    elif spread:
         ordered = interleave_projects(ordered, hours.time_zone)
     earliest = now
+    finishes: dict[UUID, datetime] = {}
     blocked = False
     for task_id, task_units in groupby(ordered, key=lambda u: u.task_id):
         task_units = list(task_units)
         deadline = task_units[0].deadline
-        if blocked:
+        parents = (dependencies or {}).get(task_id, ())
+        if dependencies is not None:
+            earliest = max([now, *(finishes[p] for p in parents if p in finishes)])
+        if blocked or any(p not in finishes for p in parents):
             warnings.append(
                 ScheduleWarning(WarningType.PREVIOUS_TASK_UNSCHEDULED, task_id)
             )
@@ -285,6 +294,8 @@ def plan_schedule(
             )
             blocked = bool(task_order)
             continue
+        if complete and task_slots:
+            finishes[task_id] = task_slots[-1].end
         slots += task_slots
         gaps = gaps_left
         state = task_state  # keep the load only when the task was kept

@@ -338,3 +338,43 @@ def test_list_chats_newest_first():
     chats = run(world.use_case().list_chats(LEADER, GROUP))
     assert [c.conversation_id for c in chats] == [second, first]
     assert chats[0].title == "Lập kế hoạch nhóm"
+
+
+def test_saved_group_readback_uses_actual_owners_and_excludes_old_tasks_from_totals():
+    from metanoia_ai.application.ports.group_chat_repository import GroupTaskFact
+
+    world = World(draft_answer(), DISCUSS)
+    chat = world.start()
+    draft = world.send(chat, "Brief")
+    run(world.use_case().mark_applied(LEADER, chat, draft.ai_message.message_id))
+    world.chats.facts[GROUP] = [
+        GroupTaskFact("Dựng trang chủ", LEADER, "Hiếu", 240, "ToDo", "Web", NOW),
+        GroupTaskFact("Kết nối API", MEMBER, "Thảo", 200, "ToDo", "Web", NOW),
+        GroupTaskFact(
+            "Kiểm thử", LEADER, "Hiếu", 120, "Done", None, NOW - timedelta(days=1)
+        ),
+    ]
+    answer = world.send(
+        chat,
+        "Kế hoạch vừa rồi đã được lưu chưa? Trong 2 công việc vừa bổ sung, Hiếu và Thảo được giao những gì?",
+        ChatMode.DISCUSS,
+    ).ai_message
+    assert "đã được lưu vào nhóm" in answer.content
+    assert "3 công việc, đã hoàn thành 1" in answer.content
+    assert "Hiếu · 4h" in answer.content and "Thảo · 3h 20m" in answer.content
+    assert "7h 20m" in answer.content and "Kiểm thử" not in answer.content
+    assert answer.notes is None and answer.draft is None
+    assert len(world.llm.prompts) == 1
+    world.send(chat, "Phân tích rủi ro", ChatMode.DISCUSS)
+    assert "Hiếu" not in world.llm.prompts[-1] and "Thảo" not in world.llm.prompts[-1]
+
+
+def test_group_lookup_no_draft_no_guess_or_credit():
+    world = World()
+    chat = world.start()
+    answer = world.send(
+        chat, "Has the plan been saved? Who owns the new tasks?", ChatMode.DISCUSS
+    )
+    assert "No draft" in answer.ai_message.content
+    assert "Cannot identify" in answer.ai_message.content
+    assert world.used == 0

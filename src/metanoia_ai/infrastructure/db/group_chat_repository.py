@@ -7,6 +7,7 @@ The group tables are read only.
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -18,6 +19,7 @@ from metanoia_ai.application.ports.group_chat_repository import (
     ChatGroup,
     GroupChatMessage,
     GroupConversation,
+    GroupTaskFact,
     NewGroupMessage,
 )
 from metanoia_ai.application.ports.project_chat_repository import ExistingWork
@@ -104,6 +106,20 @@ GROUP_TASKS = text("""
 """)
 
 
+TASK_FACTS = text("""
+    SELECT t."Title", t."AssigneeId", u."FullName", t."EstimatedMinutes",
+           t."Status", m."Name", t."CreatedAt"
+    FROM "GroupTask" t
+    LEFT JOIN "GroupMember" gm ON gm."GroupId" = t."GroupId"
+        AND gm."UserId" = t."AssigneeId"
+    LEFT JOIN "User" u ON u."Id" = gm."UserId"
+    LEFT JOIN "GroupMilestone" m ON m."GroupId" = t."GroupId"
+        AND m."Id" = t."MilestoneId"
+    WHERE t."GroupId" = :group_id AND t."Status" <> 'Skipped'
+    ORDER BY t."CreatedAt", t."Id"
+""")
+
+
 def proposal_json(message: NewGroupMessage) -> str | None:
     """A draft (with its member suggestions) or a checklist, as ChatMessage.ProposalJson."""
     if message.draft is not None and message.notes is not None:
@@ -167,7 +183,13 @@ def to_message(row: Row) -> GroupChatMessage:
     applied = row.IsApplied or (
         bool(row.ProposalJson) and "applied_at" in json.loads(row.ProposalJson)
     )
+    stamp = json.loads(row.ProposalJson).get("applied_at") if draft else None
+    try:
+        applied_at = datetime.fromisoformat(stamp) if stamp else None
+    except (TypeError, ValueError):
+        applied_at = None
     return GroupChatMessage(
+        applied_at=applied_at,
         message_id=row.Id,
         role=ROLE_FROM_DB[row.Sender],
         content=row.Content,
@@ -257,3 +279,18 @@ class SqlGroupChatRepository:
         return ExistingWork(
             tuple(r.Name for r in milestones), tuple(r.Title for r in tasks)
         )
+
+    async def task_facts(self, group_id: UUID) -> list[GroupTaskFact]:
+        rows = await self.session.execute(TASK_FACTS, {"group_id": group_id})
+        return [
+            GroupTaskFact(
+                r.Title,
+                r.AssigneeId,
+                r.FullName,
+                r.EstimatedMinutes,
+                r.Status,
+                r.Name,
+                r.CreatedAt,
+            )
+            for r in rows
+        ]

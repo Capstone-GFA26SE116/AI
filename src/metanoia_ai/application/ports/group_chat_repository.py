@@ -54,6 +54,7 @@ class GroupChatMessage:
     assignments: tuple[TaskAssignment, ...] = ()  # one per draft task
     notes: DiscussionNotes | None = None  # AI discussion answers only
     is_applied: bool = False
+    applied_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,20 @@ class NewGroupMessage:
     notes: DiscussionNotes | None = None
 
 
+@dataclass(frozen=True)
+class GroupTaskFact:
+    title: str
+    owner_id: UUID | None
+    owner: str | None
+    minutes: int | None
+    status: str
+    milestone: str | None
+    created_at: datetime
+
+
 class GroupChatRepository(Protocol):
+    async def task_facts(self, group_id: UUID) -> list[GroupTaskFact]: ...
+
     def transaction(self) -> AbstractAsyncContextManager[None]:
         """Writes (messages + quota) run in one DB transaction."""
         ...

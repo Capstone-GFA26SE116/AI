@@ -48,6 +48,7 @@ from metanoia_ai.application.ports.group_chat_repository import (
     ChatGroup,
     GroupChatMessage,
     GroupConversation,
+    GroupTaskFact,
     NewGroupMessage,
 )
 from metanoia_ai.application.ports.learning_repository import (
@@ -1566,6 +1567,7 @@ class FakeGroupChatRepository:
         self.messages: dict[UUID, list[GroupChatMessage]] = {}
         self.domains: dict[UUID, str] = {}
         self.work: dict[UUID, ExistingWork] = {}
+        self.facts: dict[UUID, list[GroupTaskFact]] = {}
         self.fail_on_add = False
 
     @asynccontextmanager
@@ -1634,12 +1636,15 @@ class FakeGroupChatRepository:
         rows = self.messages.get(conversation_id, [])
         for i, m in enumerate(rows):
             if m.message_id == message_id and m.draft is not None and not m.is_applied:
-                rows[i] = replace(m, is_applied=True)
+                rows[i] = replace(m, is_applied=True, applied_at=self.now)
                 return True
         return False
 
     async def active_domains(self) -> dict[UUID, str]:
         return dict(self.domains)
+
+    async def task_facts(self, group_id: UUID) -> list[GroupTaskFact]:
+        return self.facts.get(group_id, [])
 
     async def existing_work(self, group_id: UUID) -> ExistingWork:
         return self.work.get(group_id, ExistingWork((), ()))

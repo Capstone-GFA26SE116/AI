@@ -14,6 +14,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from metanoia_ai.application.group_capacity import member_candidate
+from metanoia_ai.application.group_facts import HEADINGS, asks_group_facts, group_answer
 from metanoia_ai.application.llm_chat import ChatQuota
 from metanoia_ai.application.ports.chat_repository import ChatRole
 from metanoia_ai.application.ports.group_assignee_repository import (
@@ -199,14 +200,25 @@ class GroupChat:
             raise GroupArchivedError(str(group.group_id))
         subscription = await self.quota.check_paid(caller_id, PLAN_FEATURE)
         history = await self.chats.list_messages(conversation_id)
-        domains = await self.chats.active_domains()
-        work = await self.chats.existing_work(group.group_id)
 
         brief = history[0].content if history else None
         language = reply_language(message, brief or group.name)
         if not message:  # the plan button
             has_draft = any(m.draft for m in history)
             message = (UPDATE_PLAN_BUTTON if has_draft else PLAN_BUTTON)[language]
+        if mode is ChatMode.DISCUSS and asks_group_facts(message):
+            facts = await self.chats.task_facts(group.group_id)
+            answer = group_answer(group, history, facts, message, language)
+            async with self.chats.transaction():
+                user = await self.chats.add_message(
+                    conversation_id, NewGroupMessage(ChatRole.USER, message)
+                )
+                assistant = await self.chats.add_message(
+                    conversation_id, NewGroupMessage(ChatRole.ASSISTANT, answer)
+                )
+            return GroupChatTurn(conversation_id, user, assistant)
+        domains = await self.chats.active_domains()
+        work = await self.chats.existing_work(group.group_id)
         today = self.now().astimezone(group.time_zone).date()
         project = PromptProject(
             name=mask_contact(group.name, None),
@@ -222,7 +234,15 @@ class GroupChat:
                 for t in work.task_titles[: self.existing_titles_limit]
             ),
         )
-        lines = [to_line(m) for m in pick_history(history, self.history_limit)]
+        # Exclude both sides of local lookups, including names in the question.
+        private = {
+            j
+            for i, m in enumerate(history)
+            if m.role is ChatRole.ASSISTANT and m.content.startswith(HEADINGS)
+            for j in (i - 1, i)
+        }
+        public = [m for i, m in enumerate(history) if i not in private]
+        lines = [to_line(m) for m in pick_history(public, self.history_limit)]
         masked = mask_contact(message, None)
         if mode is ChatMode.DISCUSS:
             result = await self.writer.discuss(project, lines, masked, today, language)
